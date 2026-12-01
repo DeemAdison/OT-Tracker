@@ -35,10 +35,5 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
-  },
-  "plugins": {
-    "sql": {
-      "preload": ["sqlite:ot_data.db"]
-    }
   }
 }

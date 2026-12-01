@@ -59,6 +59,7 @@ import {
   setAutoSync,
   getLastSyncTime,
   loginGoogleDrive,
+  consumeOAuthRedirectHash,
   disconnectGoogleDrive,
   syncWithGoogleDrive,
   getClientId,
@@ -409,6 +410,28 @@ export const useOtStore = defineStore('ot', {
         await initDb();
         this.settings = await getSettings();
         this.presets = await getPresets();
+
+        // Complete Google OAuth Full-Page Redirect Flow if returning from browser login
+        try {
+          const oauthResult = await consumeOAuthRedirectHash();
+          if (oauthResult && oauthResult.profile) {
+            this.cloudSync.isConnected = true;
+            this.cloudSync.user = oauthResult.profile;
+            this.cloudSync.isTokenExpired = false;
+            this.cloudSync.error = null;
+            try {
+              if (sessionStorage.getItem('ot_oauth_return_auth') === '1') {
+                sessionStorage.removeItem('ot_oauth_return_auth');
+                this.isAuthenticated = true;
+              }
+            } catch (e) {}
+            await this.syncGoogleDrive(true);
+          }
+        } catch (oauthErr) {
+          console.warn('OAuth redirect callback error:', oauthErr);
+          this.cloudSync.error = oauthErr.message || 'เข้าสู่ระบบด้วย Google ไม่สำเร็จ';
+        }
+
         await this.loadCurrentMonthData();
         this.initialized = true;
 

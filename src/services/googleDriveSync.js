@@ -109,17 +109,78 @@ export function waitForGis(timeoutMs = 12000) {
 }
 
 /**
- * Request Access Token via Native Browser Loopback (Desktop) or GIS Token Client (Web/Tablet)
+ * Build Redirect URI for browser full-page OAuth fallback (avoids popup blockers 100%)
+ */
+function getBrowserRedirectUri() {
+  if (typeof window === 'undefined' || !window.location) return '';
+  const { origin, pathname } = window.location;
+  if (!pathname || pathname === '/' || pathname === '/index.html') {
+    return origin;
+  }
+  return `${origin}${pathname}`;
+}
+
+function startBrowserRedirectOAuth({ prompt = '' } = {}) {
+  const clientId = getClientId();
+  const redirectUri = getBrowserRedirectUri();
+  const scope = encodeURIComponent(SCOPES);
+  const promptParam = prompt ? `&prompt=${encodeURIComponent(prompt)}` : '';
+  const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=token&scope=${scope}${promptParam}`;
+  try {
+    sessionStorage.setItem('ot_oauth_redirect_pending', '1');
+    sessionStorage.setItem('ot_oauth_return_auth', '1');
+  } catch (e) {}
+  window.location.assign(authUrl);
+}
+
+/**
+ * Consume #access_token=... returned from Google full-page OAuth Redirect Flow
+ */
+export async function consumeOAuthRedirectHash() {
+  if (typeof window === 'undefined' || !window.location?.hash) {
+    return null;
+  }
+  const hash = window.location.hash.replace(/^#/, '');
+  if (!hash.includes('access_token=') && !hash.includes('error=')) {
+    return null;
+  }
+  const params = new URLSearchParams(hash);
+  const token = params.get('access_token');
+  const error = params.get('error');
+  const expiresInSec = Number(params.get('expires_in')) || 3500;
+
+  // Clean sensitive token from address bar immediately
+  try {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    sessionStorage.removeItem('ot_oauth_redirect_pending');
+  } catch (e) {}
+
+  if (error) {
+    throw new Error(params.get('error_description') || error);
+  }
+  if (!token) return null;
+
+  const expiresAt = Date.now() + (expiresInSec * 1000) - 60000;
+  localStorage.setItem(KEY_ACCESS_TOKEN, token);
+  localStorage.setItem(KEY_TOKEN_EXPIRES_AT, String(expiresAt));
+  const profile = await fetchGoogleUserInfo(token);
+  localStorage.setItem(KEY_CONNECTED, 'true');
+  return { token, profile };
+}
+
+/**
+ * Request Access Token via Native Browser Loopback (macOS / Windows Tauri / Android)
+ * or GIS Token Client (Web / Edge) with Automatic Full-Page Redirect Fallback if popups are blocked
  * @param {Object} options - { prompt: '' | 'consent' | 'select_account' }
  */
-export async function requestGoogleAccessToken({ prompt = '' } = {}) {
-  // If running inside macOS Standalone App: Use System Browser + Loopback Server
+export function requestGoogleAccessToken({ prompt = '' } = {}) {
+  // 1. macOS Standalone Cocoa App: System Browser + Loopback Server (port 42815)
   if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.nativeGoogleAuth) {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         window.__onGoogleDriveAuthSuccess = null;
         reject(new Error('หมดเวลาการรอเข้าสู่ระบบจากเบราว์เซอร์ (โปรดลองใหม่อีกครั้ง)'));
-      }, 120000); // 2 minutes
+      }, 120000);
 
       window.__onGoogleDriveAuthSuccess = (token) => {
         clearTimeout(timeout);
@@ -141,13 +202,42 @@ export async function requestGoogleAccessToken({ prompt = '' } = {}) {
     });
   }
 
-  // If running inside Android Native App: Use System Browser + Loopback Server via window.Android
+  // 2. Tauri Native Desktop App (Windows / macOS built via GitHub Actions): System Browser + Rust Loopback Server (port 42815)
+  if (typeof window !== 'undefined' && typeof window.__TAURI_INTERNALS__?.invoke === 'function') {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        window.__onGoogleDriveAuthSuccess = null;
+        reject(new Error('หมดเวลาการรอเข้าสู่ระบบจากเบราว์เซอร์ (โปรดลองใหม่อีกครั้ง)'));
+      }, 120000);
+
+      window.__onGoogleDriveAuthSuccess = (token) => {
+        clearTimeout(timeout);
+        window.__onGoogleDriveAuthSuccess = null;
+        if (!token) return reject(new Error('ไม่ได้รับ Access Token'));
+        const expiresInSec = 3500;
+        const expiresAt = Date.now() + (expiresInSec * 1000) - 60000;
+        localStorage.setItem(KEY_ACCESS_TOKEN, token);
+        localStorage.setItem(KEY_TOKEN_EXPIRES_AT, String(expiresAt));
+        resolve(token);
+      };
+
+      window.__TAURI_INTERNALS__
+        .invoke('start_google_auth', { clientId: getClientId() })
+        .catch((err) => {
+          clearTimeout(timeout);
+          window.__onGoogleDriveAuthSuccess = null;
+          reject(new Error(typeof err === 'string' ? err : (err?.message || 'ไม่สามารถเปิดเบราว์เซอร์สำหรับเข้าสู่ระบบ Google ได้')));
+        });
+    });
+  }
+
+  // 3. Android Native App: System Browser + Loopback Server via window.Android
   if (typeof window !== 'undefined' && window.Android?.startGoogleAuth) {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         window.__onGoogleDriveAuthSuccess = null;
         reject(new Error('หมดเวลาการรอเข้าสู่ระบบจากเบราว์เซอร์ (โปรดลองใหม่อีกครั้ง)'));
-      }, 120000); // 2 minutes
+      }, 120000);
 
       window.__onGoogleDriveAuthSuccess = (token) => {
         clearTimeout(timeout);
@@ -169,12 +259,15 @@ export async function requestGoogleAccessToken({ prompt = '' } = {}) {
     });
   }
 
-  // Web / Tablet Browser fallback using Google Identity Services (GIS)
-  const oauth2 = await waitForGis();
-  const clientId = getClientId();
-
-  return new Promise((resolve, reject) => {
+  // 4. Web / Windows Edge App / PWA: Preserve user gesture synchronously when GIS is ready,
+  // and automatically fall back to Full-Page Redirect OAuth if Popup Blocker blocks window.open()
+  const runGisRequest = (oauth2) => new Promise((resolve, reject) => {
     let resolved = false;
+    const clientId = getClientId();
+    const canUseRedirectFallback =
+      typeof window !== 'undefined' &&
+      (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+      !window.location.hostname.includes('tauri.localhost');
 
     try {
       tokenClientInstance = oauth2.initTokenClient({
@@ -187,7 +280,7 @@ export async function requestGoogleAccessToken({ prompt = '' } = {}) {
           }
           if (response.access_token) {
             const expiresInSec = Number(response.expires_in) || 3500;
-            const expiresAt = Date.now() + (expiresInSec * 1000) - 60000; // 1-minute buffer
+            const expiresAt = Date.now() + (expiresInSec * 1000) - 60000;
             localStorage.setItem(KEY_ACCESS_TOKEN, response.access_token);
             localStorage.setItem(KEY_TOKEN_EXPIRES_AT, String(expiresAt));
             resolved = true;
@@ -198,20 +291,54 @@ export async function requestGoogleAccessToken({ prompt = '' } = {}) {
           }
         },
         error_callback: (err) => {
-          if (!resolved) {
+          if (resolved) return;
+          const errMsg = String(err?.message || err?.type || '');
+          const isPopupBlocked =
+            err?.type === 'popup_failed_to_open' ||
+            /popup/i.test(errMsg);
+
+          if (isPopupBlocked && canUseRedirectFallback) {
+            // Popup blocked on Windows Edge / corporate browser -> switch to Redirect Flow seamlessly
             resolved = true;
-            reject(new Error(err?.message || 'การเปิดหน้าต่างยืนยันตัวตน Google ไม่สำเร็จ'));
+            startBrowserRedirectOAuth({ prompt });
+            return;
           }
+
+          resolved = true;
+          reject(new Error(err?.message || 'การเปิดหน้าต่างยืนยันตัวตน Google ไม่สำเร็จ'));
         }
       });
 
       tokenClientInstance.requestAccessToken({ prompt });
     } catch (err) {
       if (!resolved) {
+        const isPopupBlocked = /popup/i.test(String(err?.message || ''));
+        if (isPopupBlocked && canUseRedirectFallback) {
+          resolved = true;
+          startBrowserRedirectOAuth({ prompt });
+          return;
+        }
         resolved = true;
         reject(err);
       }
     }
+  });
+
+  // Call synchronously without awaiting if GIS SDK is already loaded (keeps browser user-gesture intact!)
+  if (typeof window !== 'undefined' && window.google?.accounts?.oauth2) {
+    return runGisRequest(window.google.accounts.oauth2);
+  }
+
+  return waitForGis().then(runGisRequest).catch((err) => {
+    const canUseRedirectFallback =
+      typeof window !== 'undefined' &&
+      (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+      !window.location.hostname.includes('tauri.localhost');
+    if (canUseRedirectFallback) {
+      startBrowserRedirectOAuth({ prompt });
+      return new Promise(() => {});
+    }
+    throw err;
   });
 }
 

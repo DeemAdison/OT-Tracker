@@ -1081,6 +1081,17 @@
         - `src/components/LoginView.vue`: แก้คีย์อ่าน PIN เป็น `store.settings.pin || store.settings.pinCode || '1234'` ให้ตรงกับระบบจริง
         - `src/components/SettingsModal.vue`: เปลี่ยน `window.confirm()` ทั้ง 3 จุดเป็นปุ่มยืนยัน 2 จังหวะแบบ Inline Confirm และลบไฟล์ `src/components/ExportModal.vue` ที่ไม่ได้ใช้งานแล้ว
       - ทดสอบอัตโนมัติผ่านครบ 12/12 ชุด (รวมแตกตรวจ XML ในไฟล์ `.docx` จริง), บิลด์ใหม่ครบทุกแพลตฟอร์ม (0 warnings) และรีสตาร์ท `OT Tracker.app` เรียบร้อย
+    - 2026-12-01 — แก้ปัญหา Google Drive Login `Failed to open popup window` บน Windows & อัปเกรด Tauri/GitHub Actions/GitHub Pages (แก้ปัญหา XDR):
+      - `src/services/googleDriveSync.js` & `src/stores/otStore.js`:
+        - รักษา user gesture โดยเรียก Google Identity Services แบบ synchronous ทันทีเมื่อ SDK พร้อม (ไม่ข้าม `await`)
+        - เพิ่ม **Automatic Full-Page OAuth Redirect Flow Fallback** เมื่อเบราว์เซอร์ Windows Edge/องค์กรบล็อก Popup (`popup_failed_to_open` / `Failed to open popup window`) โดยเด้งกลับมายัง URL เดิมพร้อม `#access_token=...`, และเพิ่ม `consumeOAuthRedirectHash()` ใน `otStore.init()` เพื่อรับ Token, ล้าง hash จาก URL, คืนสถานะล็อกอิน และซิงค์ข้อมูลอัตโนมัติ
+        - เพิ่มการตรวจจับ Tauri (`window.__TAURI_INTERNALS__.invoke('start_google_auth')`) สำหรับแอป Windows Native ที่บิลด์จาก GitHub Actions
+      - `src-tauri/` (`Cargo.toml`, `tauri.conf.json`, `capabilities/default.json`, `src/lib.rs`):
+        - ถอด `tauri-plugin-sql` (`sqlite`) ออกทั้งหมดตามกฎไม่ใช้ SQLite
+        - เพิ่ม Rust Native Command `start_google_auth` เปิดเบราว์เซอร์จริงของ Windows ผ่าน `tauri-plugin-opener` (Win32 `ShellExecuteW` แท้ ไม่มี `cmd.exe`/`powershell.exe`) พร้อม Loopback Server พอร์ต `127.0.0.1:42815` ส่ง Token กลับเข้าหน้าต่างแอปอัตโนมัติ
+      - `.github/workflows/build-windows.yml`, `.github/workflows/deploy-pages.yml`, `index.html`, `package-lock.json`, `SettingsModal.vue`:
+        - ซิงค์ `package-lock.json` (ไม่มี SQLite), ล้างไฟล์ archive เก่าก่อนบิลด์ Tauri, ปรับ path ของ `manifest.json`/`sw.js` เป็น relative (`./`), และเพิ่ม Workflow Deploy ขึ้น GitHub Pages (`https://deemadison.github.io/OT-Tracker/`) สำหรับติดตั้งเป็น PWA บน Windows โดยไม่ติด XDR 100%
+      - ทดสอบอัตโนมัติผ่านครบ 13/13 ชุด, บิลด์ใหม่ครบทุกแพลตฟอร์ม (0 warnings) และรีสตาร์ท `OT Tracker.app` เรียบร้อย
 
 
 

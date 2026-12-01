@@ -32,6 +32,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Remove bundled archive files before Tauri web build
+        shell: pwsh
+        run: |
+          Remove-Item -Path "public/*.exe","public/*.pkg","public/*.zip" -Force -ErrorAction SilentlyContinue
+
       - name: Build Windows Installer with Tauri
         uses: tauri-apps/tauri-action@v0
         env:
@@ -39,7 +44,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "OT Tracker v__VERSION__"
-          releaseBody: "Release for Windows (.exe / .msi)"
+          releaseBody: "Native Windows Installer (.msi / .exe) — Rust + WebView2 with System Browser Google Drive Login (no PowerShell/VBS scripts)"
           releaseDraft: true
           prerelease: false
           args: --ignore-version-mismatches

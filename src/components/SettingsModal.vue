@@ -1218,20 +1218,22 @@ onUnmounted(() => {
                   </p>
                   <ul class="list-disc list-inside space-y-1.5 pl-1 text-[11px]">
                     <li>
-                      <strong>แก้ Error 400: origin_mismatch (สำหรับ Windows Desktop):</strong>
+                      <strong>แก้ Error 400: origin_mismatch (สำหรับ Windows Desktop &amp; GitHub Pages):</strong>
                       <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">ใน Google Cloud Console หัวข้อ <strong>"Authorized JavaScript origins" (ต้นทางของ JavaScript ที่ได้รับอนุญาต)</strong> ให้กดเพิ่ม:</div>
                       <div class="mt-1 flex flex-wrap gap-1.5 items-center">
                         <code class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-white font-mono text-[10px] select-all">http://127.0.0.1:53123</code>
                         <code class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-white font-mono text-[10px] select-all">http://localhost:53123</code>
+                        <code class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-white font-mono text-[10px] select-all">https://deemadison.github.io</code>
                       </div>
                     </li>
                     <li>
-                      <strong>สำหรับ macOS และ Redirect URI:</strong>
+                      <strong>สำหรับ macOS, Windows Tauri (.msi/.exe) และ Redirect URI:</strong>
                       <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">ในหัวข้อ <strong>"Authorized redirect URIs" (URI การเปลี่ยนเส้นทางที่ได้รับอนุญาต)</strong> ให้เพิ่ม:</div>
                       <div class="mt-1 flex flex-wrap gap-1.5 items-center">
                         <code class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-white font-mono text-[10px] select-all">http://127.0.0.1:42815</code>
                         <code class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-white font-mono text-[10px] select-all">http://localhost:42815</code>
                         <code class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-white font-mono text-[10px] select-all">http://127.0.0.1:53123</code>
+                        <code class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-white font-mono text-[10px] select-all">https://deemadison.github.io/OT-Tracker/</code>
                         <code class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-white font-mono text-[10px] select-all">https://appassets.androidplatform.net</code>
                       </div>
                     </li>
