@@ -4,7 +4,17 @@
  * completely free from UI chrome, modal overlays, and scale distortions.
  */
 
-import { toThaiNumerals, thaiBahtText } from './exportService';
+import { toThaiNumerals, thaiBahtText, parseTaskItems } from './exportService';
+
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 /**
  * Generate pure HTML for Excel 31-day OT claim table (Landscape A4)
@@ -53,7 +63,7 @@ export function generateExcelHtml({
   // Generate Row 9-11 (Return Times - Vertically Rotated 90 degrees)
   const returnCellsHtml = excelDays.map(d => `
     <td style="border: 1px solid #000; text-align: center; vertical-align: middle; padding: 0; height: 48px; ${!d.hasOt ? 'background-color: #e0e0e0;' : ''}">
-      ${d.endTime ? `<div style="writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10pt; line-height: 1; margin: 0 auto; letter-spacing: -0.5px;">${d.endTime}</div>` : ''}
+      ${d.endTime ? `<div style="writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10pt; line-height: 1; margin: 0 auto; letter-spacing: -0.5px;">${escapeHtml(d.endTime)}</div>` : ''}
     </td>
   `).join('');
 
@@ -65,7 +75,7 @@ export function generateExcelHtml({
   // Generate Row 17-19 (Arrival Times - Vertically Rotated 90 degrees)
   const arrivalCellsHtml = excelDays.map(d => `
     <td style="border: 1px solid #000; text-align: center; vertical-align: middle; padding: 0; height: 48px; ${!d.hasOt ? 'background-color: #e0e0e0;' : ''}">
-      ${d.startTime ? `<div style="writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10pt; line-height: 1; margin: 0 auto; letter-spacing: -0.5px;">${d.startTime}</div>` : ''}
+      ${d.startTime ? `<div style="writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10pt; line-height: 1; margin: 0 auto; letter-spacing: -0.5px;">${escapeHtml(d.startTime)}</div>` : ''}
     </td>
   `).join('');
 
@@ -150,7 +160,7 @@ export function generateExcelHtml({
   <div class="page-container">
     <div class="header-title">
       <h1>หลักฐานการจ่ายเงินตอบแทนการปฏิบัติงานนอกเวลาราชการ</h1>
-      <h2>${fullDept} &nbsp;&nbsp;&nbsp;&nbsp;ประจำเดือน ${monthName} ${currentYear}</h2>
+      <h2>${escapeHtml(fullDept)} &nbsp;&nbsp;&nbsp;&nbsp;ประจำเดือน ${escapeHtml(monthName)} ${escapeHtml(currentYear)}</h2>
     </div>
 
     <table class="excel-table">
@@ -192,7 +202,7 @@ export function generateExcelHtml({
         <tr style="height: 26px;">
           <td rowspan="2" style="text-align: center; vertical-align: middle; font-weight: bold; font-size: 13.5pt;">1</td>
           <td rowspan="2" style="vertical-align: middle; text-align: left; padding-left: 6px; font-size: 13.5pt;">
-            ${employeeName || ''}
+            ${escapeHtml(employeeName || '')}
           </td>
           <td style="text-align: center; vertical-align: middle; font-size: 12pt;">
             ${rateWeekday} / ช.ม.
@@ -311,8 +321,8 @@ export function generateExcelHtml({
         <div style="width: 50%; padding-left: 20px;">
           <div>ลงชื่อ ................................................................ผู้รับรองการปฏิบัติงาน</div>
           <div style="padding-left: 40px; margin-top: 2px;">
-            <div>( ${employeeName || ''} )</div>
-            <div>ตำแหน่ง ${position || ''} ${positionLevel || ''}</div>
+            <div>( ${escapeHtml(employeeName || '')} )</div>
+            <div>ตำแหน่ง ${escapeHtml(position || '')} ${escapeHtml(positionLevel || '')}</div>
           </div>
         </div>
         <div style="width: 45%; text-align: right; padding-right: 25px;">
@@ -335,19 +345,26 @@ export function generateWordHtml({
   positionLevel = '',
   monthName,
   thaiYear,
-  wordLogs
+  wordLogs,
+  topMarginMm = 15
 }) {
   const taskItemsHtml = wordLogs.length > 0 
-    ? wordLogs.map(item => `
-      <div style="margin-bottom: 8px;">
+    ? wordLogs.map(item => {
+      const lines = parseTaskItems(item);
+      const linesHtml = lines.map(line => `
+        <div style="font-size: 16pt; padding-left: 1.5cm; text-indent: -0.35cm;">
+          - ${escapeHtml(line)}
+        </div>
+      `).join('');
+      return `
+      <div style="margin-bottom: 8px; break-inside: avoid;">
         <div style="font-weight: bold; font-size: 16pt;">
-          วันที่ ${item.thaiDay} ${monthName} ${thaiYear}
+          วันที่ ${escapeHtml(item.thaiDay)} ${escapeHtml(monthName)} ${escapeHtml(thaiYear)}
         </div>
-        <div style="font-size: 16pt; padding-left: 1.5cm; text-indent: -0.5cm;">
-          - ${item.taskDesc}
-        </div>
+        ${linesHtml}
       </div>
-    `).join('')
+    `;
+    }).join('')
     : '<div style="text-align: center; padding: 40px 0; color: #888; font-size: 16pt;">(ยังไม่มีรายการบันทึกงานที่ขอเบิกเงินในเดือนนี้)</div>';
 
   return `<!DOCTYPE html>
@@ -361,7 +378,7 @@ export function generateWordHtml({
   <style>
     @page {
       size: A4 portrait;
-      margin: 25mm 25mm 25mm 35mm;
+      margin: ${topMarginMm}mm 20mm 15mm 25mm;
     }
     * {
       box-sizing: border-box;
@@ -381,7 +398,7 @@ export function generateWordHtml({
       width: 100%;
       max-width: 210mm;
       margin: 0 auto;
-      padding: 25mm 25mm 25mm 35mm;
+      padding: ${topMarginMm}mm 20mm 15mm 25mm;
     }
     @media print {
       .word-container {
@@ -400,8 +417,8 @@ export function generateWordHtml({
   <div class="word-container">
     <div class="text-center font-bold" style="margin-bottom: 24px;">
       <div style="font-size: 16pt; line-height: 1.3;">รายงานผลการปฏิบัติงานนอกเวลาราชการ</div>
-      <div style="font-size: 16pt; line-height: 1.3;">ประจำเดือน ${monthName} ${thaiYear}</div>
-      <div style="font-size: 16pt; line-height: 1.3;">${employeeName || ''}</div>
+      <div style="font-size: 16pt; line-height: 1.3;">ประจำเดือน ${escapeHtml(monthName)} ${escapeHtml(thaiYear)}</div>
+      <div style="font-size: 16pt; line-height: 1.3;">${escapeHtml(employeeName || '')}</div>
     </div>
 
     <div style="margin-bottom: 40px;">
@@ -411,8 +428,8 @@ export function generateWordHtml({
     <div style="display: flex; justify-content: flex-end; margin-top: 50px; padding-right: 15px;">
       <div style="text-align: center; min-width: 280px; font-size: 16pt; line-height: 1.3;">
         <div>ลงชื่อ......................................................</div>
-        <div style="margin-top: 4px;">( ${employeeName || ''} )</div>
-        <div style="margin-top: 2px;">ตำแหน่ง ${position || ''} ${positionLevel || ''}</div>
+        <div style="margin-top: 4px;">( ${escapeHtml(employeeName || '')} )</div>
+        <div style="margin-top: 2px;">ตำแหน่ง ${escapeHtml(position || '')} ${escapeHtml(positionLevel || '')}</div>
       </div>
     </div>
   </div>

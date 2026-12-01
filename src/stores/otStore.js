@@ -19,11 +19,39 @@ import {
   recordTombstone,
   recordHolidayTombstone,
   restoreBackupData,
+  normalizeAttendanceScan,
   DEFAULT_SETTINGS
 } from '../services/db';
 import { parseAttendancePdf, THAI_MONTHS } from '../services/pdfParser';
 import { exportToExcel, exportToWord, exportDatabaseBackup, importDatabaseBackup } from '../services/exportService';
-import { getCivilServiceReportTimes, getThaiHoliday, isWeekend } from '../services/thaiHolidays';
+import { calculateCivilServiceOtHours, getCivilServiceReportTimes, getThaiHoliday, isWeekend } from '../services/thaiHolidays';
+
+function resolveScanExpectation(rawScan, customHol) {
+  const norm = normalizeAttendanceScan(rawScan);
+  const baseIsHoliday = norm.dayType === 'holiday' || norm.remark === 'วันหยุดราชการ';
+  const effectiveIsHoliday = customHol ? Boolean(customHol.isHoliday) : baseIsHoliday;
+  const effectiveDayType = effectiveIsHoliday ? 'holiday' : 'weekday';
+
+  let rawHours = Number(norm.otHours);
+  const needsRecalc = Number.isNaN(rawHours) || effectiveDayType !== norm.dayType;
+  if (needsRecalc) {
+    if (effectiveIsHoliday) {
+      rawHours = (norm.scanIn && norm.scanOut)
+        ? calculateCivilServiceOtHours({ dayType: 'holiday', startTime: norm.scanIn, endTime: norm.scanOut })
+        : 0;
+    } else {
+      rawHours = norm.scanOut
+        ? calculateCivilServiceOtHours({ dayType: 'weekday', startTime: '16:30', endTime: norm.scanOut })
+        : 0;
+    }
+  }
+  const expectedHours = effectiveIsHoliday ? Math.min(7, Math.max(0, rawHours || 0)) : Math.min(4, Math.max(0, rawHours || 0));
+  return {
+    scan: { ...norm, dayType: effectiveDayType, otHours: expectedHours },
+    expectedHours,
+    isScanHoliday: effectiveIsHoliday
+  };
+}
 import {
   isGoogleConnected,
   getGoogleUser,
@@ -73,6 +101,7 @@ export const useOtStore = defineStore('ot', {
       attendanceScans: [],
       customHolidays: [],
       presets: [],
+      yearMonthCounts: {},
       isLoading: false,
       isDark: false,
       cloudSync: {
@@ -170,12 +199,13 @@ export const useOtStore = defineStore('ot', {
       let claimedCount = 0;
 
       for (const log of state.dailyLogs) {
-        if (!log.isClaimed || !log.hours) continue;
+        const hrs = Number(log.hours) || 0;
+        if (!log.isClaimed || hrs <= 0) continue;
         claimedCount++;
         if (log.dayType === 'holiday') {
-          holidayHours += log.hours;
+          holidayHours += hrs;
         } else {
-          weekdayHours += log.hours;
+          weekdayHours += hrs;
         }
       }
 
@@ -209,32 +239,58 @@ export const useOtStore = defineStore('ot', {
       // Scan all 31 days
       for (let day = 1; day <= 31; day++) {
         const log = logsMap[day];
-        const scan = scansMap[day];
+        const rawScan = scansMap[day];
+        const customHol = state.customHolidays.find(h => Number(h.day) === Number(day));
 
         // Case A: Have both log and scan
-        if (log && scan) {
-          const isHoliday = scan.dayType === 'holiday' || log.dayType === 'holiday' || scan.remark === 'วันหยุดราชการ';
-          const expectedHours = isHoliday ? Math.min(7, scan.otHours) : Math.min(4, scan.otHours);
+        if (log && rawScan) {
+          const { scan, expectedHours, isScanHoliday } = resolveScanExpectation(rawScan, customHol);
+          const isHoliday = isScanHoliday || log.dayType === 'holiday';
+          const loggedHours = Number(log.hours) || 0;
 
-          if ((scan.remark === 'วันหยุดราชการ' || scan.dayType === 'holiday') && log.dayType !== 'holiday') {
+          if (isScanHoliday && log.dayType !== 'holiday') {
             results.push({
               day,
               type: 'type_conflict',
               severity: 'warning',
               title: 'ประเภทวันไม่ตรงกัน',
               message: `ใน PDF ระบุเป็นวันหยุดราชการ แต่บันทึกไว้เป็นวันทำการปกติ`,
+              expectedHours,
               log,
               scan,
             });
-          } else if (expectedHours > 0 && log.hours !== expectedHours) {
+          } else if (!isScanHoliday && log.dayType === 'holiday') {
+            results.push({
+              day,
+              type: 'type_conflict',
+              severity: 'warning',
+              title: 'ประเภทวันไม่ตรงกัน',
+              message: `ใน PDF ระบุเป็นวันทำการปกติ แต่บันทึกไว้เป็นวันหยุด (60 บ./ชม.)`,
+              expectedHours,
+              log,
+              scan,
+            });
+          } else if (log.isClaimed && expectedHours === 0 && loggedHours > 0) {
+            results.push({
+              day,
+              type: 'hours_mismatch',
+              severity: 'danger',
+              title: 'เวลาสแกนไม่ถึงเกณฑ์เบิก OT (0 ชม.)',
+              message: `บันทึกขอเบิกไว้ ${loggedHours} ชม. แต่เวลาสแกนจริง (${scan.scanIn || '-'} - ${scan.scanOut || '-'} น.) คำนวณสิทธิ์ OT ได้ 0 ชม.`,
+              expectedHours,
+              log,
+              scan,
+            });
+          } else if (expectedHours > 0 && loggedHours !== expectedHours) {
             results.push({
               day,
               type: 'hours_mismatch',
               severity: 'danger',
               title: 'จำนวนชั่วโมงไม่ตรงกับเวลาสแกนจริง',
               message: isHoliday 
-                ? `บันทึกไว้ ${log.hours} ชม. แต่สแกนออกจริง ${scan.scanOut} น. (วันหยุดคำนวณหักพักเที่ยงได้สูงสุด ${expectedHours} ชม.)`
-                : `บันทึกไว้ ${log.hours} ชม. (${log.startTime}-${log.endTime}) แต่สแกนออกจริง ${scan.scanOut} น. (วันปกติคิดได้สูงสุด ${expectedHours} ชม.)`,
+                ? `บันทึกไว้ ${loggedHours} ชม. แต่สแกนออกจริง ${scan.scanOut} น. (วันหยุดคำนวณหักพักเที่ยงได้สูงสุด ${expectedHours} ชม.)`
+                : `บันทึกไว้ ${loggedHours} ชม. (${log.startTime}-${log.endTime}) แต่สแกนออกจริง ${scan.scanOut} น. (วันปกติคิดได้สูงสุด ${expectedHours} ชม.)`,
+              expectedHours,
               log,
               scan,
             });
@@ -244,35 +300,41 @@ export const useOtStore = defineStore('ot', {
               type: 'matched',
               severity: 'success',
               title: 'ข้อมูลตรงกันสมบูรณ์',
-              message: `บันทึกตรงกับเวลาสแกนจริง (${log.hours} ชม.)`,
+              message: `บันทึกตรงกับเวลาสแกนจริง (${loggedHours} ชม.)`,
+              expectedHours,
               log,
               scan,
             });
           }
         }
         // Case B: Logged, but NO scan found in PDF (ลืมสแกนนิ้ว / เครื่องไม่ติด)
-        else if (log && !scan) {
+        else if (log && !rawScan) {
           results.push({
             day,
             type: 'missing_scan',
             severity: 'warning',
             title: 'ไม่พบเวลาสแกนใน PDF',
             message: `ลงบันทึกงานไว้ ${log.hours} ชม. แต่ในรายงาน PDF ไม่พบเวลาสแกน`,
+            expectedHours: 0,
             log,
             scan: null,
           });
         }
         // Case C: Scan has OT (>16:30), but NOT logged yet (ตกหล่นยังไม่ได้บันทึกงาน)
-        else if (!log && scan && scan.otHours > 0) {
-          results.push({
-            day,
-            type: 'unlogged_scan',
-            severity: 'info',
-            title: 'พบเวลาสแกน OT ตกค้าง ยังไม่ได้ลงบันทึกงาน',
-            message: `สแกนออก ${scan.scanOut} น. (มีสิทธิ์เบิก ${scan.otHours} ชม.) แต่ยังไม่ได้ลงบันทึกงาน`,
-            log: null,
-            scan,
-          });
+        else if (!log && rawScan) {
+          const { scan, expectedHours } = resolveScanExpectation(rawScan, customHol);
+          if (expectedHours > 0) {
+            results.push({
+              day,
+              type: 'unlogged_scan',
+              severity: 'info',
+              title: 'พบเวลาสแกน OT ตกค้าง ยังไม่ได้ลงบันทึกงาน',
+              message: `สแกนออก ${scan.scanOut} น. (มีสิทธิ์เบิก ${expectedHours} ชม.) แต่ยังไม่ได้ลงบันทึกงาน`,
+              expectedHours,
+              log: null,
+              scan,
+            });
+          }
         }
       }
 
@@ -283,7 +345,7 @@ export const useOtStore = defineStore('ot', {
     unresolvedCount: (state) => {
       // @ts-ignore
       const disc = state.discrepancies || [];
-      return disc.filter(d => d.type === 'hours_mismatch' || d.type === 'unlogged_scan' || d.type === 'missing_scan').length;
+      return disc.filter(d => d.type === 'hours_mismatch' || d.type === 'type_conflict' || d.type === 'unlogged_scan' || d.type === 'missing_scan').length;
     }
   },
 
@@ -392,12 +454,32 @@ export const useOtStore = defineStore('ot', {
       await this.setMonthAndYear(sysYear, sysMonth);
     },
 
+    async refreshYearMonthCounts() {
+      try {
+        const allLogs = await getAllDailyLogs();
+        const targetYear = Number(this.currentYear);
+        const counts = {};
+        for (const l of allLogs) {
+          const lY = Number(l.year);
+          const lM = Number(l.month);
+          const yearMatch = lY === targetYear || lY + 543 === targetYear || lY - 543 === targetYear;
+          if (yearMatch && lM >= 1 && lM <= 12) {
+            counts[lM] = (counts[lM] || 0) + 1;
+          }
+        }
+        this.yearMonthCounts = counts;
+      } catch (err) {
+        console.warn('Failed to refresh yearMonthCounts:', err);
+      }
+    },
+
     async loadCurrentMonthData() {
       this.isLoading = true;
       try {
         this.dailyLogs = await getDailyLogs(this.currentYear, this.currentMonth);
         this.attendanceScans = await getAttendanceScans(this.currentYear, this.currentMonth);
         this.customHolidays = await getCustomHolidays(this.currentYear, this.currentMonth);
+        await this.refreshYearMonthCounts();
       } catch (err) {
         console.error('Failed to load month data:', err);
       } finally {
@@ -425,6 +507,7 @@ export const useOtStore = defineStore('ot', {
         this.customHolidays.push(saved);
       }
       this.customHolidays.sort((a, b) => a.day - b.day);
+      await this.refreshYearMonthCounts();
       this.triggerAutoSync();
       return saved;
     },
@@ -550,6 +633,7 @@ export const useOtStore = defineStore('ot', {
         day: targetDay,
         year: this.currentYear,
         month: this.currentMonth,
+        hours,
         rate,
         amount,
         isClaimed: logData.isClaimed !== undefined ? logData.isClaimed : true
@@ -583,6 +667,7 @@ export const useOtStore = defineStore('ot', {
         }
       }
 
+      await this.refreshYearMonthCounts();
       this.triggerAutoSync();
       return saved;
     },
@@ -615,6 +700,7 @@ export const useOtStore = defineStore('ot', {
       if (id) {
         recordTombstone(id);
       }
+      await this.refreshYearMonthCounts();
       this.triggerAutoSync();
     },
 
@@ -626,6 +712,7 @@ export const useOtStore = defineStore('ot', {
     async addPreset(preset) {
       const saved = await dbSavePreset(preset);
       this.presets.push(saved);
+      await this.refreshYearMonthCounts();
       this.triggerAutoSync();
       return saved;
     },
@@ -645,7 +732,11 @@ export const useOtStore = defineStore('ot', {
         // Auto-update year and month if found in PDF
         if (parsed.year) this.currentYear = parsed.year;
         if (parsed.month) this.currentMonth = parsed.month;
-        
+        try {
+          localStorage.setItem('ot_last_year', String(this.currentYear));
+          localStorage.setItem('ot_last_month', String(this.currentMonth));
+        } catch (e) {}
+
         // Auto-detect and populate user profile if empty
         const updates = {};
         if (parsed.employeeName && !this.settings.employeeName) updates.employeeName = parsed.employeeName;
@@ -655,8 +746,11 @@ export const useOtStore = defineStore('ot', {
           await this.updateSettings(updates);
         }
 
-        // Save Scans to DB
-        this.attendanceScans = await saveAttendanceScans(this.currentYear, this.currentMonth, parsed.records);
+        // Save Scans to DB & reload logs/holidays for the PDF's month so reconciliation compares the exact same month
+        await saveAttendanceScans(this.currentYear, this.currentMonth, parsed.records);
+        this.dailyLogs = await getDailyLogs(this.currentYear, this.currentMonth);
+        this.attendanceScans = await getAttendanceScans(this.currentYear, this.currentMonth);
+        this.customHolidays = await getCustomHolidays(this.currentYear, this.currentMonth);
         this.triggerAutoSync();
 
         return { success: true, count: parsed.records.length };
@@ -674,44 +768,46 @@ export const useOtStore = defineStore('ot', {
       for (const scan of this.attendanceScans) scansMap[scan.day] = scan;
 
       for (const log of this.dailyLogs) {
-        const scan = scansMap[log.day];
-        if (scan && scan.otHours > 0) {
-          const isHoliday = scan.dayType === 'holiday' || log.dayType === 'holiday';
-          const hours = isHoliday ? Math.min(7, scan.otHours) : Math.min(4, scan.otHours);
-          const sTime = scan.scanIn || (isHoliday ? '08:30' : '16:30');
+        const rawScan = scansMap[log.day];
+        if (!rawScan) continue;
+        const customHol = this.customHolidays.find(h => Number(h.day) === Number(log.day));
+        const { scan, expectedHours, isScanHoliday } = resolveScanExpectation(rawScan, customHol);
+        if (expectedHours > 0) {
+          const sTime = scan.scanIn || (isScanHoliday ? '08:30' : '16:30');
           const eTime = scan.scanOut || '16:30';
 
           // Adjust log hours and times to actual scan
           await this.saveLog({
             ...log,
-            dayType: isHoliday ? 'holiday' : 'weekday',
-            hours,
+            dayType: isScanHoliday ? 'holiday' : 'weekday',
+            hours: expectedHours,
             startTime: sTime,
             endTime: eTime,
             scanOut: scan.scanOut,
             scanIn: scan.scanIn,
+            isClaimed: true,
           });
         }
       }
 
       // Add unlogged scans as new entries with default preset
       const defaultDesc = this.presets[0]?.description || 'ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย';
-      for (const scan of this.attendanceScans) {
-        if (scan.otHours > 0) {
+      for (const rawScan of this.attendanceScans) {
+        const customHol = this.customHolidays.find(h => Number(h.day) === Number(rawScan.day));
+        const { scan, expectedHours, isScanHoliday } = resolveScanExpectation(rawScan, customHol);
+        if (expectedHours > 0) {
           const exists = this.dailyLogs.some(l => l.day === scan.day);
           if (!exists) {
-            const isHoliday = scan.dayType === 'holiday';
-            const hours = isHoliday ? Math.min(7, scan.otHours) : Math.min(4, scan.otHours);
-            const sTime = scan.scanIn || (isHoliday ? '08:30' : '16:30');
+            const sTime = scan.scanIn || (isScanHoliday ? '08:30' : '16:30');
             const eTime = scan.scanOut || '16:30';
 
             await this.saveLog({
               day: scan.day,
               date: scan.date,
-              dayType: isHoliday ? 'holiday' : 'weekday',
+              dayType: isScanHoliday ? 'holiday' : 'weekday',
               startTime: sTime,
               endTime: eTime,
-              hours,
+              hours: expectedHours,
               taskDesc: defaultDesc,
               scanIn: scan.scanIn,
               scanOut: scan.scanOut,
@@ -802,6 +898,8 @@ export const useOtStore = defineStore('ot', {
       await clearAllData();
       this.dailyLogs = [];
       this.attendanceScans = [];
+      this.customHolidays = [];
+      this.yearMonthCounts = {};
     },
 
     // ---------------- Google Drive Cloud Sync Actions ----------------
@@ -913,9 +1011,11 @@ export const useOtStore = defineStore('ot', {
         const allLogs = await getAllDailyLogs();
         if (allLogs && allLogs.length > 0) {
           const sorted = [...allLogs].sort((a, b) => {
-            const dateA = a.date || `${a.year}-${String(a.month).padStart(2, '0')}-${String(a.day).padStart(2, '0')}`;
-            const dateB = b.date || `${b.year}-${String(b.month).padStart(2, '0')}-${String(b.day).padStart(2, '0')}`;
-            return dateB.localeCompare(dateA);
+            const yA = Number(a.year) > 2400 ? Number(a.year) : Number(a.year) + 543;
+            const yB = Number(b.year) > 2400 ? Number(b.year) : Number(b.year) + 543;
+            const scoreA = yA * 10000 + (Number(a.month) || 0) * 100 + (Number(a.day) || 0);
+            const scoreB = yB * 10000 + (Number(b.month) || 0) * 100 + (Number(b.day) || 0);
+            return scoreB - scoreA;
           });
           const latest = sorted[0];
           if (latest.year && latest.month && (Number(latest.year) !== this.currentYear || Number(latest.month) !== this.currentMonth)) {

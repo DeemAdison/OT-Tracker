@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useOtStore } from '../stores/otStore';
 import { useToast } from 'vue-toastification';
+import { parseTaskItems } from '../services/exportService';
 import { 
   Clock, 
   Coins, 
@@ -20,8 +21,16 @@ import {
   Zap,
   Edit3,
   Check,
-  CalendarCheck
+  CalendarCheck,
+  Search,
+  X,
+  EyeOff,
+  Eye
 } from 'lucide-vue-next';
+
+const props = defineProps({
+  hasOpenModal: Boolean,
+});
 
 const emit = defineEmits(['select-day', 'open-reconcile']);
 const store = useOtStore();
@@ -30,6 +39,25 @@ const toast = useToast();
 const focusedDay = ref(1);
 const currentView = ref('calendar'); // 'calendar' or 'list'
 const filterStatus = ref('all'); // 'all', 'claimed', 'pending_scan', 'holidays'
+const searchQuery = ref('');
+const hideEmptyInList = ref(true);
+
+function getLogTasks(log) {
+  if (!log) return [];
+  return parseTaskItems(log);
+}
+
+function matchesSearch(item) {
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return true;
+  if (String(item.day) === q) return true;
+  if (item.holidayInfo?.name && item.holidayInfo.name.toLowerCase().includes(q)) return true;
+  if (item.log) {
+    const tasks = getLogTasks(item.log).join(' ').toLowerCase();
+    if (tasks.includes(q)) return true;
+  }
+  return false;
+}
 
 // Weekday Column Headers (ขอบซ้าย = วันอาทิตย์, ขอบขวา = วันเสาร์)
 const weekHeaders = [
@@ -140,18 +168,25 @@ const paddingAfter = computed(() => {
   return list;
 });
 
-// Filtered days list based on selected tab filter
+const UNRESOLVED_STATUSES = ['unlogged_scan', 'hours_mismatch', 'missing_scan', 'type_conflict'];
+
+// Filtered days list based on selected tab filter, search query, and list-view empty toggle
 const filteredDaysList = computed(() => {
+  let list = daysList.value;
   if (filterStatus.value === 'claimed') {
-    return daysList.value.filter(d => Boolean(d.log));
+    list = list.filter(d => Boolean(d.log));
+  } else if (filterStatus.value === 'pending_scan') {
+    list = list.filter(d => UNRESOLVED_STATUSES.includes(d.status));
+  } else if (filterStatus.value === 'holidays') {
+    list = list.filter(d => Boolean(d.holidayInfo?.isHoliday));
   }
-  if (filterStatus.value === 'pending_scan') {
-    return daysList.value.filter(d => d.status === 'unlogged_scan' || d.status === 'hours_mismatch');
+
+  if (searchQuery.value.trim()) {
+    list = list.filter(matchesSearch);
+  } else if (currentView.value === 'list' && hideEmptyInList.value && filterStatus.value === 'all') {
+    list = list.filter(d => Boolean(d.log) || (d.scan && d.scan.otHours > 0));
   }
-  if (filterStatus.value === 'holidays') {
-    return daysList.value.filter(d => Boolean(d.holidayInfo?.isHoliday));
-  }
-  return daysList.value;
+  return list;
 });
 
 // Counts for each filter badge
@@ -161,7 +196,7 @@ const filterCounts = computed(() => {
   let holidays = 0;
   for (const d of daysList.value) {
     if (d.log) claimed++;
-    if (d.status === 'unlogged_scan' || d.status === 'hours_mismatch') pendingScan++;
+    if (UNRESOLVED_STATUSES.includes(d.status)) pendingScan++;
     if (d.holidayInfo?.isHoliday) holidays++;
   }
   return {
@@ -193,8 +228,9 @@ async function handleToggleDayType(day, e) {
 
 // Fast Keyboard Navigation
 function handleKeyDown(e) {
-  // If typing in input or textarea, or modal is open, don't hijack keyboard
-  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+  // If any modal is open or user is typing in an input/textarea/select, do not hijack keyboard
+  if (props.hasOpenModal) return;
+  if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(e.target?.tagName)) return;
 
   const totalDays = daysList.value.length;
   if (e.key === 'ArrowRight') {
@@ -256,7 +292,7 @@ onUnmounted(() => {
             <span class="text-[11px] sm:text-xs text-secondary dark:text-slate-400">บาท</span>
           </div>
           <p class="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate hidden sm:block">
-            อัตรา 50 / 60 บ./ชม.
+            อัตรา {{ store.settings.rateWeekday || 50 }} / {{ store.settings.rateHoliday || 60 }} บ./ชม.
           </p>
         </div>
         <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-amber-50 dark:bg-amber-950/40 flex items-center justify-center text-amber-600 shrink-0 shadow-2xs">
@@ -359,6 +395,44 @@ onUnmounted(() => {
           >
             <List class="w-3.5 h-3.5" />
             <span>รายการ</span>
+          </button>
+        </div>
+
+        <!-- Hide Empty Days Toggle (visible in List View) -->
+        <button
+          v-if="currentView === 'list' && filterStatus === 'all' && !searchQuery.trim()"
+          @click="hideEmptyInList = !hideEmptyInList"
+          type="button"
+          :class="[
+            'min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center space-x-1.5 transition cursor-pointer touch-manipulation',
+            hideEmptyInList
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50'
+          ]"
+          title="สลับซ่อน/แสดงวันที่ยังไม่ได้บันทึกงานในโหมดรายการ"
+        >
+          <EyeOff v-if="hideEmptyInList" class="w-3.5 h-3.5" />
+          <Eye v-else class="w-3.5 h-3.5" />
+          <span>{{ hideEmptyInList ? 'เฉพาะวันที่มีงาน' : 'แสดงครบทุกวัน' }}</span>
+        </button>
+
+        <!-- Search Input for Task Descriptions -->
+        <div class="relative flex-1 sm:flex-initial min-w-[155px] sm:w-48">
+          <Search class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            placeholder="ค้นหางานในเดือนนี้..."
+            class="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-primary focus:bg-white dark:focus:bg-slate-800 transition"
+          />
+          <button
+            v-if="searchQuery"
+            @click="searchQuery = ''"
+            type="button"
+            title="ล้างคำค้น"
+            class="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X class="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -511,11 +585,12 @@ onUnmounted(() => {
               item.log ? 'border-primary/60 dark:border-primary/70 shadow-xs' : 'hover:border-slate-300 dark:hover:border-slate-600',
               item.isToday ? 'ring-2 ring-blue-500 dark:ring-blue-400 shadow-sm' : '',
               focusedDay === item.day ? 'ring-2 ring-primary/80' : '',
-              // Dimmed if doesn't match active filter
+              // Dimmed if doesn't match active filter or search query
               (filterStatus === 'claimed' && !item.log) ||
-              (filterStatus === 'pending_scan' && !(item.status === 'unlogged_scan' || item.status === 'hours_mismatch')) ||
-              (filterStatus === 'holidays' && !item.holidayInfo?.isHoliday)
-                ? 'opacity-35 grayscale-[50%]' : ''
+              (filterStatus === 'pending_scan' && !UNRESOLVED_STATUSES.includes(item.status)) ||
+              (filterStatus === 'holidays' && !item.holidayInfo?.isHoliday) ||
+              (searchQuery.trim() && !matchesSearch(item))
+                ? 'opacity-30 grayscale-[50%]' : ''
             ]"
           >
             <!-- Day Header -->
@@ -587,6 +662,11 @@ onUnmounted(() => {
                     class="w-2 h-2 rounded-full bg-primary" 
                     title="เวลาออกงานไม่ตรงกับสแกนจริง"
                   />
+                  <span 
+                    v-else-if="item.status === 'type_conflict'" 
+                    class="w-2 h-2 rounded-full bg-amber-500" 
+                    title="ประเภทวันไม่ตรงกับสแกนใน PDF"
+                  />
                 </div>
               </div>
 
@@ -612,15 +692,41 @@ onUnmounted(() => {
 
             <!-- Day Content (Logged OT) -->
             <div v-if="item.log" class="mt-2 space-y-1">
-              <div class="flex items-center justify-between text-xs font-bold">
-                <span class="px-1.5 py-0.5 rounded-md bg-primary-light dark:bg-primary/20 text-primary">
+              <div class="flex items-center justify-between text-xs font-bold gap-1">
+                <span
+                  :class="[
+                    'px-1.5 py-0.5 rounded-md',
+                    item.log.isClaimed
+                      ? 'bg-primary-light dark:bg-primary/20 text-primary'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  ]"
+                >
                   {{ item.log.hours }} ชม.
                 </span>
-                <span class="text-slate-700 dark:text-slate-200 font-extrabold">{{ item.log.amount }} บ.</span>
+                <span
+                  v-if="item.log.isClaimed"
+                  class="text-slate-700 dark:text-slate-200 font-extrabold"
+                >{{ item.log.amount }} บ.</span>
+                <span
+                  v-else
+                  class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 font-semibold"
+                  title="รายการนี้ถูกปิดตัวเลือกขอเบิกเงิน (จะไม่แสดงในรายงาน Excel/Word)"
+                >ไม่เบิกเงิน</span>
               </div>
-              <p class="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 leading-tight">
-                {{ item.log.taskDesc || 'ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย' }}
-              </p>
+              <div
+                class="space-y-0.5"
+                :title="getLogTasks(item.log).map((t, i) => `${i + 1}. ${t}`).join('\n')"
+              >
+                <p class="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 leading-tight">
+                  {{ getLogTasks(item.log)[0] || 'ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย' }}
+                </p>
+                <span
+                  v-if="getLogTasks(item.log).length > 1"
+                  class="inline-block text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                >
+                  +อีก {{ getLogTasks(item.log).length - 1 }} งาน
+                </span>
+              </div>
               <div class="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
                 {{ item.log.startTime }} - {{ item.log.endTime }} น.
               </div>
@@ -672,6 +778,34 @@ onUnmounted(() => {
       <!-- 2. COMPACT LIST VIEW (มุมมองรายการสรุป สะดวกบนมือถือ)     -->
       <!-- ======================================================== -->
       <div v-else class="space-y-2">
+        <!-- Empty state for filtered list view -->
+        <div
+          v-if="filteredDaysList.length === 0"
+          class="py-10 text-center rounded-xl border border-dashed border-slate-200 dark:border-slate-700 space-y-2.5"
+        >
+          <p class="text-sm font-semibold text-slate-600 dark:text-slate-300">
+            {{ searchQuery.trim() ? `ไม่พบรายการที่ตรงกับ "${searchQuery.trim()}"` : 'ยังไม่มีรายการบันทึก OT ในเดือนนี้' }}
+          </p>
+          <div class="flex items-center justify-center gap-2">
+            <button
+              v-if="searchQuery.trim()"
+              @click="searchQuery = ''"
+              type="button"
+              class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 cursor-pointer"
+            >
+              ล้างคำค้น
+            </button>
+            <button
+              v-if="hideEmptyInList && filterStatus === 'all' && !searchQuery.trim()"
+              @click="hideEmptyInList = false"
+              type="button"
+              class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 cursor-pointer"
+            >
+              แสดงครบทุกวันในเดือน
+            </button>
+          </div>
+        </div>
+
         <div 
           v-for="item in filteredDaysList" 
           :key="'list-' + item.day"
@@ -718,9 +852,15 @@ onUnmounted(() => {
                   {{ item.holidayInfo.name }}
                 </span>
               </div>
-              <p v-if="item.log" class="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                {{ item.log.taskDesc || 'ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย' }}
-              </p>
+              <div v-if="item.log" class="mt-1 space-y-0.5">
+                <p
+                  v-for="(tItem, tIdx) in getLogTasks(item.log)"
+                  :key="tIdx"
+                  class="text-xs text-slate-600 dark:text-slate-300 leading-snug"
+                >
+                  <span class="text-slate-400 mr-1">-</span>{{ tItem }}
+                </p>
+              </div>
               <p v-else-if="item.scan && item.scan.otHours > 0" class="text-xs text-blue-600 dark:text-blue-400 mt-0.5">
                 พบสแกนออก {{ item.scan.scanOut }} น. (+ แตะเพื่อบันทึกงาน {{ item.scan.otHours }} ชม.)
               </p>
@@ -733,8 +873,11 @@ onUnmounted(() => {
           <!-- Right: Hours, Amount & Action -->
           <div class="flex items-center justify-between sm:justify-end space-x-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-700/60">
             <div v-if="item.log" class="text-right">
-              <div class="text-xs font-bold text-primary">
+              <div v-if="item.log.isClaimed" class="text-xs font-bold text-primary">
                 {{ item.log.hours }} ชม. • {{ item.log.amount.toLocaleString() }} บ.
+              </div>
+              <div v-else class="text-xs font-bold text-amber-700 dark:text-amber-300">
+                {{ item.log.hours }} ชม. • ไม่เบิกเงิน
               </div>
               <div class="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
                 {{ item.log.startTime }} - {{ item.log.endTime }} น.

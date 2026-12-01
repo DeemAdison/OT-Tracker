@@ -34,6 +34,7 @@ cp "$DIR/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "$DIR/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp -R "$PROJECT_DIR/dist" "$APP_BUNDLE/Contents/Resources/dist"
 rm -f "$APP_BUNDLE/Contents/Resources/dist/"*.zip "$APP_BUNDLE/Contents/Resources/dist/"*.exe "$APP_BUNDLE/Contents/Resources/dist/"*.pkg 2>/dev/null || true
+find "$APP_BUNDLE/Contents/Resources/dist" -name ".DS_Store" -delete 2>/dev/null || true
 
 # 5. Ad-Hoc Code Sign for macOS Gatekeeper Integrity
 echo "Code signing app bundle with ad-hoc signature..."

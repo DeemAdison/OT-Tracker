@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, computed } from 'vue';
+import { ref, watch, computed, onMounted, onUnmounted } from 'vue';
 import { useOtStore } from '../stores/otStore';
 import { useToast } from 'vue-toastification';
 import { 
@@ -248,11 +248,37 @@ async function handleGoogleLogin() {
   }
 }
 
-function handleGoogleDisconnect() {
-  if (confirm('คุณต้องการตัดการเชื่อมต่อกับ Google Drive ใช่หรือไม่?\nข้อมูลในเครื่องและบน Google Drive จะยังคงอยู่ แต่จะไม่มีการซิงค์อัตโนมัติ')) {
-    store.disconnectGoogle();
-    toast.info('ตัดการเชื่อมต่อ Google Drive เรียบร้อยแล้ว');
+const pendingConfirmKey = ref('');
+let pendingConfirmTimer = null;
+
+function clearInlineConfirm() {
+  pendingConfirmKey.value = '';
+  if (pendingConfirmTimer) {
+    clearTimeout(pendingConfirmTimer);
+    pendingConfirmTimer = null;
   }
+}
+
+function requestInlineConfirm(key) {
+  if (pendingConfirmKey.value === key) {
+    clearInlineConfirm();
+    return true;
+  }
+  clearInlineConfirm();
+  pendingConfirmKey.value = key;
+  pendingConfirmTimer = setTimeout(() => {
+    pendingConfirmKey.value = '';
+    pendingConfirmTimer = null;
+  }, 4000);
+  return false;
+}
+
+function handleGoogleDisconnect() {
+  if (!requestInlineConfirm('disconnect_google')) {
+    return;
+  }
+  store.disconnectGoogle();
+  toast.info('ตัดการเชื่อมต่อ Google Drive เรียบร้อยแล้ว');
 }
 
 async function handleManualCloudSync() {
@@ -370,9 +396,7 @@ async function handleFetchRevisions() {
 }
 
 async function handleRestoreRevision(rev) {
-  const dateStr = formatThaiDate(rev.modifiedTime);
-  const sizeStr = formatFileSize(rev.size);
-  if (!confirm(`คุณต้องการกู้คืนข้อมูลจากเวอร์ชันเมื่อ\n"${dateStr}" (${sizeStr}) ใช่หรือไม่?\n\nข้อมูลในเครื่องจะถูกแทนที่ด้วยข้อมูลจากเวอร์ชันนี้ และปฏิทินจะนำทางไปยังเดือนที่มีข้อมูลทันที`)) {
+  if (!requestInlineConfirm(`rev_${rev.id}`)) {
     return;
   }
   isRestoringRevision.value = true;
@@ -407,9 +431,7 @@ async function handleFetchAllFiles() {
 }
 
 async function handleRestoreSpecificFile(file) {
-  const sizeStr = formatFileSize(file.size);
-  const dateStr = formatThaiDate(file.modifiedTime);
-  if (!confirm(`คุณต้องการกู้คืนข้อมูลจากไฟล์ "${file.name}"\nแก้ไขล่าสุด: ${dateStr} (${sizeStr}) ใช่หรือไม่?`)) {
+  if (!requestInlineConfirm(`file_${file.id}`)) {
     return;
   }
   try {
@@ -422,11 +444,26 @@ async function handleRestoreSpecificFile(file) {
     toast.error(err.message || 'ไม่สามารถกู้คืนไฟล์นี้ได้');
   }
 }
+
+function handleSettingsKeyDown(e) {
+  if (!props.show) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    clearInlineConfirm();
+    emit('close');
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handleSettingsKeyDown));
+onUnmounted(() => {
+  clearInlineConfirm();
+  window.removeEventListener('keydown', handleSettingsKeyDown);
+});
 </script>
 
 
 <template>
-  <div v-if="show" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div v-if="show" @click.self="emit('close')" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden transform transition-all flex flex-col max-h-[90vh]">
       
       <!-- Modal Header -->
@@ -600,6 +637,76 @@ async function handleRestoreSpecificFile(file) {
                 />
                 <span class="text-[10px] text-slate-400">ค่ามาตรฐานราชการ: 60 บาท</span>
               </div>
+            </div>
+          </div>
+
+          <!-- Word Document Margins -->
+          <div class="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <div class="flex items-center space-x-2 text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+              <FileText class="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <span>ระยะขอบบนรายงาน Word (.docx)</span>
+            </div>
+
+            <p class="text-xs text-secondary dark:text-slate-400">
+              กำหนดระยะห่างจากขอบบนของหน้ากระดาษ A4 ถึงหัวข้อรายงาน ช่วยลดช่องว่างด้านบนและป้องกันเนื้อหาล้นไปหน้าที่ 2
+            </p>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button
+                type="button"
+                @click="profileForm.wordTopMargin = 1.0"
+                :class="[
+                  'p-2.5 rounded-xl border text-xs font-semibold text-center transition cursor-pointer',
+                  profileForm.wordTopMargin === 1.0
+                    ? 'border-primary bg-red-50 text-primary dark:bg-red-950/40 font-bold'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                ]"
+              >
+                <div>1.0 ซม.</div>
+                <div class="text-[10px] text-slate-400 font-normal mt-0.5">แคบพิเศษ (OT หลายวัน)</div>
+              </button>
+
+              <button
+                type="button"
+                @click="profileForm.wordTopMargin = 1.5"
+                :class="[
+                  'p-2.5 rounded-xl border text-xs font-semibold text-center transition cursor-pointer',
+                  (profileForm.wordTopMargin === 1.5 || !profileForm.wordTopMargin)
+                    ? 'border-primary bg-red-50 text-primary dark:bg-red-950/40 font-bold'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                ]"
+              >
+                <div>1.5 ซม. ⭐</div>
+                <div class="text-[10px] text-slate-400 font-normal mt-0.5">ค่ามาตรฐานแนะนำ</div>
+              </button>
+
+              <button
+                type="button"
+                @click="profileForm.wordTopMargin = 2.0"
+                :class="[
+                  'p-2.5 rounded-xl border text-xs font-semibold text-center transition cursor-pointer',
+                  profileForm.wordTopMargin === 2.0
+                    ? 'border-primary bg-red-50 text-primary dark:bg-red-950/40 font-bold'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                ]"
+              >
+                <div>2.0 ซม.</div>
+                <div class="text-[10px] text-slate-400 font-normal mt-0.5">ปานกลาง</div>
+              </button>
+
+              <button
+                type="button"
+                @click="profileForm.wordTopMargin = 2.54"
+                :class="[
+                  'p-2.5 rounded-xl border text-xs font-semibold text-center transition cursor-pointer',
+                  profileForm.wordTopMargin === 2.54
+                    ? 'border-primary bg-red-50 text-primary dark:bg-red-950/40 font-bold'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                ]"
+              >
+                <div>2.54 ซม.</div>
+                <div class="text-[10px] text-slate-400 font-normal mt-0.5">1 นิ้ว (ค่าเดิม)</div>
+              </button>
             </div>
           </div>
         </div>
@@ -891,9 +998,14 @@ async function handleRestoreSpecificFile(file) {
                 <button
                   @click="handleGoogleDisconnect"
                   type="button"
-                  class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-semibold shadow-2xs transition cursor-pointer"
+                  :class="[
+                    'px-3 py-1.5 rounded-xl border text-xs font-semibold shadow-2xs transition cursor-pointer',
+                    pendingConfirmKey === 'disconnect_google'
+                      ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border-slate-200 dark:border-slate-700'
+                  ]"
                 >
-                  ตัดการเชื่อมต่อ
+                  {{ pendingConfirmKey === 'disconnect_google' ? 'กดอีกครั้งเพื่อยืนยันตัดการเชื่อมต่อ' : 'ตัดการเชื่อมต่อ' }}
                 </button>
               </div>
             </div>
@@ -993,11 +1105,16 @@ async function handleRestoreSpecificFile(file) {
                     @click="handleRestoreRevision(rev)"
                     :disabled="isRestoringRevision"
                     type="button"
-                    class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 active:scale-95 text-white text-xs font-bold shadow-xs transition flex items-center space-x-1 cursor-pointer disabled:opacity-50 shrink-0"
+                    :class="[
+                      'px-3 py-1 rounded-lg active:scale-95 text-white text-xs font-bold shadow-xs transition flex items-center space-x-1 cursor-pointer disabled:opacity-50 shrink-0',
+                      pendingConfirmKey === `rev_${rev.id}`
+                        ? 'bg-red-600 hover:bg-red-700'
+                        : 'bg-amber-600 hover:bg-amber-700'
+                    ]"
                     title="คลิกเพื่อกู้คืนข้อมูลจากเวอร์ชันนี้ลงเครื่องทันที"
                   >
                     <RotateCcw class="w-3 h-3" />
-                    <span>กู้คืนเวอร์ชันนี้</span>
+                    <span>{{ pendingConfirmKey === `rev_${rev.id}` ? 'กดยืนยันกู้คืน' : 'กู้คืนเวอร์ชันนี้' }}</span>
                   </button>
                 </div>
               </div>
@@ -1021,9 +1138,14 @@ async function handleRestoreSpecificFile(file) {
                   <button
                     @click="handleRestoreSpecificFile(f)"
                     type="button"
-                    class="px-2 py-1 text-[11px] rounded bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer"
+                    :class="[
+                      'px-2.5 py-1 text-[11px] rounded font-semibold cursor-pointer transition',
+                      pendingConfirmKey === `file_${f.id}`
+                        ? 'bg-red-600 hover:bg-red-700 text-white'
+                        : 'bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                    ]"
                   >
-                    กู้คืนไฟล์นี้
+                    {{ pendingConfirmKey === `file_${f.id}` ? 'กดยืนยันกู้คืน' : 'กู้คืนไฟล์นี้' }}
                   </button>
                 </div>
               </div>
@@ -1285,7 +1407,7 @@ async function handleRestoreSpecificFile(file) {
               <span>ดาวน์โหลดชุดโปรแกรมไปใช้งาน / ส่งต่อให้เพื่อนร่วมงาน</span>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               <a 
                 href="/OT_Tracker_Setup.pkg" 
                 download="OT_Tracker_Setup.pkg"
@@ -1297,7 +1419,7 @@ async function handleRestoreSpecificFile(file) {
                   </div>
                   <div class="text-left">
                     <span class="text-xs font-bold text-slate-800 dark:text-white block">macOS (.pkg)</span>
-                    <span class="text-[10px] text-rose-700 dark:text-rose-300 font-medium">1.1 MB • ติดตั้งง่าย</span>
+                    <span class="text-[10px] text-rose-700 dark:text-rose-300 font-medium">1.3 MB • ติดตั้งง่าย</span>
                   </div>
                 </div>
                 <Download class="w-3.5 h-3.5 text-primary group-hover:text-red-700 transition shrink-0" />
@@ -1314,10 +1436,27 @@ async function handleRestoreSpecificFile(file) {
                   </div>
                   <div class="text-left">
                     <span class="text-xs font-bold text-slate-800 dark:text-white block">macOS (.zip)</span>
-                    <span class="text-[10px] text-slate-500 dark:text-slate-400">1.1 MB • มีสคริปต์</span>
+                    <span class="text-[10px] text-slate-500 dark:text-slate-400">2.5 MB • รวมสคริปต์ปลดล็อก</span>
                   </div>
                 </div>
                 <Download class="w-3.5 h-3.5 text-slate-400 group-hover:text-primary transition shrink-0" />
+              </a>
+
+              <a 
+                href="/OT_Tracker.exe" 
+                download="OT_Tracker.exe"
+                class="p-2.5 rounded-xl border border-indigo-200 dark:border-indigo-900/60 hover:border-indigo-300 dark:hover:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/30 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition flex items-center justify-between group cursor-pointer shadow-sm"
+              >
+                <div class="flex items-center space-x-2">
+                  <div class="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                    <Laptop class="w-3.5 h-3.5" />
+                  </div>
+                  <div class="text-left">
+                    <span class="text-xs font-bold text-slate-800 dark:text-white block">Windows พกพา (.exe)</span>
+                    <span class="text-[10px] text-indigo-700 dark:text-indigo-300 font-medium">830 KB • เปิดได้ทันที</span>
+                  </div>
+                </div>
+                <Download class="w-3.5 h-3.5 text-indigo-500 group-hover:text-indigo-700 transition shrink-0" />
               </a>
 
               <a 
@@ -1330,11 +1469,28 @@ async function handleRestoreSpecificFile(file) {
                     <Laptop class="w-3.5 h-3.5" />
                   </div>
                   <div class="text-left">
-                    <span class="text-xs font-bold text-slate-800 dark:text-white block">Windows (.exe)</span>
-                    <span class="text-[10px] text-blue-700 dark:text-blue-300 font-medium">1.8 MB • ตัวติดตั้ง</span>
+                    <span class="text-xs font-bold text-slate-800 dark:text-white block">Windows ตัวติดตั้ง (.exe)</span>
+                    <span class="text-[10px] text-blue-700 dark:text-blue-300 font-medium">860 KB • สร้างไอคอน</span>
                   </div>
                 </div>
                 <Download class="w-3.5 h-3.5 text-blue-500 group-hover:text-blue-700 transition shrink-0" />
+              </a>
+
+              <a 
+                href="/OT_Tracker_Windows.zip" 
+                download="OT_Tracker_Windows.zip"
+                class="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-slate-50/50 dark:bg-slate-800/50 hover:bg-white dark:hover:bg-slate-800 transition flex items-center justify-between group cursor-pointer"
+              >
+                <div class="flex items-center space-x-2">
+                  <div class="w-7 h-7 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0">
+                    <Package class="w-3.5 h-3.5" />
+                  </div>
+                  <div class="text-left">
+                    <span class="text-xs font-bold text-slate-800 dark:text-white block">Windows ครบชุด (.zip)</span>
+                    <span class="text-[10px] text-slate-500 dark:text-slate-400">2.5 MB • รวมสคริปต์ปลดล็อก</span>
+                  </div>
+                </div>
+                <Download class="w-3.5 h-3.5 text-slate-400 group-hover:text-primary transition shrink-0" />
               </a>
 
               <div 

@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { useOtStore } from '../stores/otStore';
 import { useToast } from 'vue-toastification';
 import { Lock, KeyRound, ArrowRight, ShieldCheck } from 'lucide-vue-next';
@@ -10,6 +10,9 @@ const toast = useToast();
 const pin = ref('');
 const errorMessage = ref('');
 const isShaking = ref(false);
+
+const expectedPin = computed(() => String(store.settings.pin || store.settings.pinCode || '1234'));
+const isDefaultPin = computed(() => expectedPin.value === '1234');
 
 function appendDigit(digit) {
   if (pin.value.length < 6) {
@@ -33,7 +36,9 @@ function handleLogin() {
   if (success) {
     toast.success('ยินดีต้อนรับเข้าสู่ระบบ');
   } else {
-    errorMessage.value = 'รหัสผ่าน / PIN ไม่ถูกต้อง (รหัสเริ่มต้น: 1234)';
+    errorMessage.value = isDefaultPin.value
+      ? 'รหัสผ่าน / PIN ไม่ถูกต้อง (รหัสเริ่มต้น: 1234)'
+      : 'รหัสผ่าน / PIN ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง';
     isShaking.value = true;
     setTimeout(() => {
       isShaking.value = false;
@@ -41,6 +46,13 @@ function handleLogin() {
     }, 500);
   }
 }
+
+// Auto-unlock immediately when user enters the exact PIN (both keyboard & numpad)
+watch(pin, (val) => {
+  if (val && val.length === expectedPin.value.length && val === expectedPin.value) {
+    handleLogin();
+  }
+});
 </script>
 
 <template>
@@ -88,8 +100,11 @@ function handleLogin() {
           <p v-if="errorMessage" class="text-xs text-red-600 dark:text-red-400 font-semibold mt-2">
             {{ errorMessage }}
           </p>
-          <p v-else class="text-[11px] text-slate-400 dark:text-slate-500 mt-2">
+          <p v-else-if="isDefaultPin" class="text-[11px] text-slate-400 dark:text-slate-500 mt-2">
             รหัสผ่านเริ่มต้น: <span class="font-bold text-slate-600 dark:text-slate-300">1234</span> (เปลี่ยนได้ในการตั้งค่า)
+          </p>
+          <p v-else class="text-[11px] text-slate-400 dark:text-slate-500 mt-2">
+            กรอกรหัส PIN ครบหลักเพื่อปลดล็อกอัตโนมัติ
           </p>
 
           <button 

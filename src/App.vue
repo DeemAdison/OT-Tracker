@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useOtStore } from './stores/otStore';
 import LoginView from './components/LoginView.vue';
 import Navbar from './components/Navbar.vue';
@@ -21,6 +21,15 @@ const showUploadModal = ref(false);
 const showSettingsModal = ref(false);
 const settingsInitialTab = ref('profile');
 const showPrintPreviewModal = ref(false);
+
+const hasOpenModal = computed(() =>
+  showDailyModal.value ||
+  showReconcileModal.value ||
+  showUploadModal.value ||
+  showSettingsModal.value ||
+  showPrintPreviewModal.value ||
+  (store.isAuthenticated && store.isFirstRun)
+);
 
 function handleOpenSettings(tab = 'profile') {
   settingsInitialTab.value = typeof tab === 'string' ? tab : 'profile';
@@ -76,6 +85,7 @@ onMounted(async () => {
       <div v-else>
         <!-- Calendar View -->
         <CalendarView 
+          :has-open-modal="hasOpenModal"
           @select-day="handleSelectDay"
           @open-reconcile="showReconcileModal = true"
         />
@@ -105,6 +115,8 @@ onMounted(async () => {
       :show="showReconcileModal"
       @close="showReconcileModal = false"
       @edit-day="handleEditFromReconcile"
+      @open-upload="showReconcileModal = false; showUploadModal = true"
+      @open-preview="showReconcileModal = false; showPrintPreviewModal = true"
     />
 
     <UploadPdfModal 
@@ -117,6 +129,8 @@ onMounted(async () => {
     <PrintPreviewModal 
       :show="showPrintPreviewModal"
       @close="showPrintPreviewModal = false"
+      @open-reconcile="showPrintPreviewModal = false; showReconcileModal = true"
+      @open-settings="showPrintPreviewModal = false; handleOpenSettings('profile')"
     />
 
     <SettingsModal 

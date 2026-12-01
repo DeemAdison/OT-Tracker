@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import { useOtStore } from '../stores/otStore';
 import { X, UploadCloud, CheckCircle, FileText, Loader2 } from 'lucide-vue-next';
 
@@ -47,10 +47,21 @@ function onDrop(e) {
   const file = e.dataTransfer.files[0];
   handleFile(file);
 }
+
+function handleUploadKeyDown(e) {
+  if (!props.show) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    emit('close');
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handleUploadKeyDown));
+onUnmounted(() => window.removeEventListener('keydown', handleUploadKeyDown));
 </script>
 
 <template>
-  <div v-if="show" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div v-if="show" @click.self="emit('close')" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden transform transition-all text-slate-800 dark:text-slate-100">
       
       <!-- Header -->

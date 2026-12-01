@@ -1,8 +1,8 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useOtStore } from '../stores/otStore';
 import { THAI_MONTHS } from '../services/pdfParser';
-import { toThaiNumerals, thaiBahtText } from '../services/exportService';
+import { toThaiNumerals, thaiBahtText, parseTaskItems } from '../services/exportService';
 import { getCivilServiceReportTimes } from '../services/thaiHolidays';
 import { 
   generateExcelHtml, 
@@ -23,14 +23,18 @@ import {
   Calendar,
   Clock,
   Coins,
-  Sparkles
+  Sparkles,
+  AlertTriangle,
+  Maximize2,
+  Scale,
+  Settings as SettingsIcon
 } from 'lucide-vue-next';
 
 const props = defineProps({
   show: Boolean,
 });
 
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close', 'open-reconcile', 'open-settings']);
 const store = useOtStore();
 const toast = useToast();
 
@@ -97,7 +101,7 @@ const grandTotalAmount = computed(() => {
   return weekdayAmount.value + holidayAmount.value;
 });
 
-// Active claimed logs for Word report (Sorted chronologically)
+// Active claimed logs for Word report (Sorted chronologically, supports multiple task items per day)
 const wordLogs = computed(() => {
   return store.dailyLogs
     .filter(l => l.isClaimed && l.hours > 0)
@@ -105,9 +109,14 @@ const wordLogs = computed(() => {
     .map(l => ({
       ...l,
       thaiDay: toThaiNumerals(l.day),
+      taskItems: parseTaskItems(l),
       taskDesc: l.taskDesc?.trim() || 'ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย'
     }));
 });
+
+const isProfileIncomplete = computed(() =>
+  !store.settings.employeeName?.trim() || !store.settings.position?.trim()
+);
 
 // Department with Nonthaburi province
 const displayDepartment = computed(() => {
@@ -142,9 +151,16 @@ function getCurrentDocumentHtml() {
       positionLevel: store.settings.positionLevel,
       monthName: monthName.value,
       thaiYear: thaiYear.value,
-      wordLogs: wordLogs.value
+      wordLogs: wordLogs.value,
+      topMarginMm: (store.settings.wordTopMargin || 1.5) * 10
     });
   }
+}
+
+async function handleWordTopMarginChange(e) {
+  const val = Number(e.target.value);
+  await store.updateSettings({ wordTopMargin: val });
+  toast.success(`ปรับระยะขอบบน Word เป็น ${val} ซม. เรียบร้อยแล้ว`, { timeout: 2000 });
 }
 
 // 1. Save Excel file (.xlsx)
@@ -174,6 +190,23 @@ async function handleSaveWord() {
   } catch (err) {
     console.error('Save Word error:', err);
     toast.error('เกิดข้อผิดพลาดในการบันทึก Word: ' + err.message);
+  } finally {
+    isSaving.value = false;
+  }
+}
+
+// 2.5 Save both Excel + Word in 1 click
+async function handleSaveBoth() {
+  isSaving.value = true;
+  try {
+    const excelFile = await store.downloadExcel();
+    const wordFile = await store.downloadWord();
+    if (excelFile || wordFile) {
+      toast.success('บันทึกเอกสารครบชุด (Excel + Word) เรียบร้อยแล้ว');
+    }
+  } catch (err) {
+    console.error('Save both documents error:', err);
+    toast.error('เกิดข้อผิดพลาดในการบันทึกเอกสาร: ' + err.message);
   } finally {
     isSaving.value = false;
   }
@@ -221,10 +254,45 @@ function handlePrint() {
     printHtmlViaIframe(html);
   }
 }
+
+function fitToWidth() {
+  const viewportW = Math.max(360, window.innerWidth - 96);
+  const docW = activeTab.value === 'excel' ? 1120 : 820;
+  const computedPct = Math.round((viewportW / docW) * 100);
+  zoomLevel.value = Math.min(100, Math.max(55, computedPct));
+}
+
+// Auto-fit preview zoom when opening modal or switching tabs on narrower screens
+watch(
+  [() => props.show, activeTab],
+  ([isShown]) => {
+    if (!isShown) return;
+    const docW = activeTab.value === 'excel' ? 1180 : 860;
+    if (window.innerWidth < docW) {
+      fitToWidth();
+    } else {
+      zoomLevel.value = 100;
+    }
+  }
+);
+
+function handlePreviewKeyDown(e) {
+  if (!props.show) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    emit('close');
+  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p') {
+    e.preventDefault();
+    handlePrint();
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handlePreviewKeyDown));
+onUnmounted(() => window.removeEventListener('keydown', handlePreviewKeyDown));
 </script>
 
 <template>
-  <div v-if="show" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
+  <div v-if="show" @click.self="emit('close')" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
     <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-[99vw] xl:max-w-[1440px] w-full shadow-2xl border border-slate-300 dark:border-slate-800 overflow-hidden transform transition-all flex flex-col max-h-[96vh]">
       
       <!-- Top Action Bar -->
@@ -281,13 +349,17 @@ function handlePrint() {
         <div class="flex items-center space-x-2">
           
           <!-- Zoom Controls -->
-          <div class="hidden lg:flex items-center space-x-1 bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs shadow-2xs">
-            <button @click="zoomLevel = Math.max(60, zoomLevel - 10)" class="p-1 hover:text-primary transition cursor-pointer" title="ย่อขนาด">
+          <div class="hidden sm:flex items-center space-x-1 bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs shadow-2xs">
+            <button @click="zoomLevel = Math.max(55, zoomLevel - 10)" class="p-1 hover:text-primary transition cursor-pointer" title="ย่อขนาด">
               <ZoomOut class="w-3.5 h-3.5" />
             </button>
             <span class="px-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 w-10 text-center">{{ zoomLevel }}%</span>
             <button @click="zoomLevel = Math.min(140, zoomLevel + 10)" class="p-1 hover:text-primary transition cursor-pointer" title="ขยายขนาด">
               <ZoomIn class="w-3.5 h-3.5" />
+            </button>
+            <button @click="fitToWidth" class="p-1 hover:text-primary transition cursor-pointer text-[10px] font-semibold inline-flex items-center space-x-0.5" title="ปรับขนาดให้พอดีความกว้างหน้าจอ">
+              <Maximize2 class="w-3 h-3" />
+              <span class="hidden md:inline">พอดีจอ</span>
             </button>
             <button @click="zoomLevel = 100" class="p-1 hover:text-primary transition cursor-pointer text-[10px]" title="รีเซ็ต 100%">
               100%
@@ -305,6 +377,48 @@ function handlePrint() {
 
         </div>
 
+      </div>
+
+      <!-- Pre-export Warning Banner if Profile Info is Incomplete -->
+      <div
+        v-if="isProfileIncomplete"
+        class="px-5 py-2 bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-900/60 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-900 dark:text-rose-200"
+      >
+        <div class="flex items-center space-x-2">
+          <AlertTriangle class="w-4 h-4 text-primary shrink-0" />
+          <span>
+            ข้อมูลส่วนตัวในหัวเอกสารยังไม่ครบถ้วน (กรุณาระบุชื่อ–สกุล และตำแหน่งก่อนสั่งพิมพ์หรือส่งออก)
+          </span>
+        </div>
+        <button
+          @click="emit('open-settings')"
+          type="button"
+          class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-primary hover:bg-primary-hover text-white text-[11px] font-bold transition cursor-pointer"
+        >
+          <SettingsIcon class="w-3.5 h-3.5" />
+          <span>กรอกข้อมูลส่วนตัว</span>
+        </button>
+      </div>
+
+      <!-- Pre-export Warning Banner if Reconciliation still has unresolved items -->
+      <div
+        v-if="store.unresolvedCount > 0"
+        class="px-5 py-2 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900/60 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200"
+      >
+        <div class="flex items-center space-x-2">
+          <AlertTriangle class="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+          <span>
+            แจ้งเตือนก่อนส่งเบิก: เดือนนี้ยังมีรายการกระทบยอด PDF รอตรวจทาน <strong>{{ store.unresolvedCount }} รายการ</strong>
+          </span>
+        </div>
+        <button
+          @click="emit('open-reconcile')"
+          type="button"
+          class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold transition cursor-pointer"
+        >
+          <Scale class="w-3.5 h-3.5" />
+          <span>กลับไปตรวจกระทบยอด</span>
+        </button>
       </div>
 
       <!-- KPI Summary Ribbon (Unifies ExportModal Summary) -->
@@ -338,6 +452,35 @@ function handlePrint() {
 
         <!-- Quick Action Buttons in Ribbon -->
         <div class="flex items-center space-x-2">
+          <!-- Margin Quick Setting when on Word tab -->
+          <div v-if="activeTab === 'word'" class="flex items-center space-x-1.5 bg-blue-50 dark:bg-blue-950/40 px-2.5 py-1 rounded-xl border border-blue-200 dark:border-blue-900/60 text-xs mr-1">
+            <span class="text-blue-900 dark:text-blue-200 font-semibold">ขอบบน:</span>
+            <select 
+              :value="store.settings.wordTopMargin || 1.5"
+              @change="handleWordTopMarginChange"
+              class="bg-white dark:bg-slate-800 text-blue-900 dark:text-blue-200 border border-blue-300 dark:border-blue-700 text-xs rounded-lg px-1.5 py-0.5 font-bold cursor-pointer outline-none focus:ring-1 focus:ring-primary"
+              title="เลือกระยะขอบบนของเอกสาร Word"
+            >
+              <option :value="1.0">1.0 ซม. (แคบพิเศษ)</option>
+              <option :value="1.5">1.5 ซม. (มาตรฐานแนะนำ)</option>
+              <option :value="2.0">2.0 ซม. (ปานกลาง)</option>
+              <option :value="2.54">2.54 ซม. (1 นิ้ว - ค่าเดิม)</option>
+            </select>
+          </div>
+
+          <!-- Download Both Excel + Word (1-Click Bundle) -->
+          <button
+            @click="handleSaveBoth"
+            :disabled="isSaving"
+            type="button"
+            class="px-3 py-1.5 text-xs font-bold rounded-xl text-white bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 shadow-xs inline-flex items-center space-x-1.5 transition cursor-pointer disabled:opacity-50"
+            title="ดาวน์โหลดทั้งไฟล์ Excel และ Word ต่อกันในคลิกเดียว"
+          >
+            <FileCheck2 class="w-3.5 h-3.5 text-emerald-400" />
+            <span class="hidden md:inline">ครบชุด (Excel+Word)</span>
+            <span class="md:hidden">ครบชุด</span>
+          </button>
+
           <!-- Download Excel -->
           <button
             @click="handleSaveExcel"
@@ -682,13 +825,19 @@ function handlePrint() {
         <!-- ============================================================= -->
         <div 
           v-else 
-          :style="{ transform: `scale(${zoomLevel / 100})`, transformOrigin: 'top center' }"
+          :style="{ 
+            transform: `scale(${zoomLevel / 100})`, 
+            transformOrigin: 'top center',
+            paddingTop: `${(store.settings.wordTopMargin || 1.5) * 10}mm`,
+            paddingBottom: '15mm',
+            paddingRight: '20mm',
+            paddingLeft: '25.4mm'
+          }"
           class="word-sheet-paper bg-white text-black shadow-2xl rounded-sm border border-slate-300 mx-auto w-[794px] min-h-[1123px] font-sarabun text-[16pt] leading-[1.6] select-text"
-          style="padding-top: 25mm; padding-bottom: 25mm; padding-right: 25mm; padding-left: 35mm;"
         >
           
           <!-- Document Header Titles (Center Aligned 16pt Bold) -->
-          <div class="text-center font-bold mb-8 space-y-0 text-[16pt]">
+          <div class="text-center font-bold mb-5 space-y-0 text-[16pt]">
             <h1 class="font-bold text-[16pt] leading-tight">รายงานผลการปฏิบัติงานนอกเวลาราชการ</h1>
             <p class="font-bold text-[16pt] leading-tight">ประจำเดือน {{ monthName }} {{ thaiYear }}</p>
             <p class="font-bold text-[16pt] leading-tight">{{ store.settings.employeeName }}</p>
@@ -700,7 +849,7 @@ function handlePrint() {
           </div>
 
           <!-- Daily Task Items (Exact Word formatting: วันที่ ... (Bold) ต่อด้วย - งานที่ทำ) -->
-          <div v-else class="space-y-3 mb-16 text-[16pt]">
+          <div v-else class="space-y-2.5 mb-12 text-[16pt]">
             <div 
               v-for="item in wordLogs" 
               :key="item.day" 
@@ -709,14 +858,18 @@ function handlePrint() {
               <p class="font-bold text-black text-[16pt] leading-snug">
                 วันที่ {{ item.thaiDay }} {{ monthName }} {{ thaiYear }}
               </p>
-              <p class="text-black text-[16pt] leading-snug pl-[1.5cm]">
-                - {{ item.taskDesc }}
+              <p
+                v-for="(taskLine, tIdx) in item.taskItems"
+                :key="tIdx"
+                class="text-black text-[16pt] leading-snug pl-[1.5cm] -indent-[0.35cm]"
+              >
+                - {{ taskLine }}
               </p>
             </div>
           </div>
 
           <!-- Bottom Signature Block (Right Aligned with Sarabun 16pt) -->
-          <div class="flex justify-end mt-16 pr-4 text-[16pt]">
+          <div class="flex justify-end mt-12 pr-4 text-[16pt]">
             <div class="text-center space-y-0.5 min-w-[280px] text-[16pt] leading-snug">
               <p class="text-[16pt]">ลงชื่อ......................................................</p>
               <p class="font-normal text-[16pt]">( {{ store.settings.employeeName }} )</p>

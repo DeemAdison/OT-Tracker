@@ -779,6 +779,12 @@ export function mergeDatasets(local, cloud) {
     if (!scanMap.has(key)) {
       scanMap.set(key, cScan);
       hasChanges = true;
+    } else {
+      const existing = scanMap.get(key);
+      if ((existing.otHours === undefined || existing.otHours === null) && cScan.otHours !== undefined && cScan.otHours !== null) {
+        scanMap.set(key, { ...cScan, ...existing, otHours: cScan.otHours, dayType: existing.dayType || cScan.dayType, otStartTime: existing.otStartTime || cScan.otStartTime, otEndTime: existing.otEndTime || cScan.otEndTime });
+        hasChanges = true;
+      }
     }
   }
   merged.attendanceScans = Array.from(scanMap.values());
@@ -900,8 +906,8 @@ export async function syncWithGoogleDrive({ allowPrompt = false, forceUpload = f
     throw new Error(`ระบบตรวจพบความผิดปกติ: Google Drive มีข้อมูลบันทึก OT เดิม ${cloudLogsCount} รายการ แต่ข้อมูลที่จะส่งขึ้นไปว่างเปล่า ระบบจึงระงับการบันทึกทับเพื่อป้องกันข้อมูลสูญหาย (กรุณาใช้เมนูกู้คืนข้อมูลประวัติย้อนหลัง)`);
   }
 
-  // Apply merged state to local storage and SQLite
-  await restoreBackupData(merged);
+  // Apply merged state to local storage (preserve original updatedAt timestamps so cross-device merge stays accurate!)
+  await restoreBackupData(merged, { preserveTimestamps: true });
 
   // Upload merged state back to Google Drive
   await updateSyncFile(token, existingFile.id, merged);

@@ -76,22 +76,26 @@ function analyzeParsedLines(lines) {
   let department = '';
   const dailyRecords = [];
 
-  // 1. Search Header Information
+  // 1. Search Header Information (หยุดรับค่าเดือน/ปีเมื่อเจอหัวเอกสารรอบแรก เพื่อไม่ให้ข้อความท้ายตารางมาทับ)
+  let foundHeaderMonthYear = false;
   for (const line of lines) {
     // Example: "วันที่ 1 กันยายน 2569 - 30 กันยายน 2569"
-    for (let m = 0; m < THAI_MONTHS.length; m++) {
-      if (line.includes(THAI_MONTHS[m])) {
-        month = m + 1;
-        const yearMatch = line.match(/25\d{2}/);
-        if (yearMatch) {
-          year = parseInt(yearMatch[0], 10);
+    if (!foundHeaderMonthYear) {
+      for (let m = 0; m < THAI_MONTHS.length; m++) {
+        if (line.includes(THAI_MONTHS[m])) {
+          const yearMatch = line.match(/25\d{2}/);
+          if (yearMatch) {
+            month = m + 1;
+            year = parseInt(yearMatch[0], 10);
+            foundHeaderMonthYear = true;
+            break;
+          }
         }
-        break;
       }
     }
 
     // Example: "นายสมชาย ใจดี นักวิชาการพาณิชย์ ระดับไม่มีระดับตำแหน่ง กรมทรัพย์สินทางปัญญา"
-    if (line.includes('นาย') || line.includes('นาง') || line.includes('นางสาว')) {
+    if (!employeeName && (line.includes('นาย') || line.includes('นาง') || line.includes('นางสาว'))) {
       const nameMatch = line.match(/(นาย|นาง|นางสาว)\s*([^\s]+)\s+([^\s]+)/);
       if (nameMatch) {
         employeeName = `${nameMatch[1]}${nameMatch[2]} ${nameMatch[3]}`;
@@ -126,8 +130,9 @@ function analyzeParsedLines(lines) {
         let remark = '';
         let dayType = 'weekday';
 
-        // Extract Times (e.g. 08:30 น.  17:05 น.)
-        const timeMatches = rest.match(/(\d{1,2}:\d{2})\s*(น\.)?/g);
+        // Extract Times (e.g. 08:30 น.  17:05 น.) — ตัดจำนวนชั่วโมงทำงาน (เช่น 08:35 ชม.) ออกก่อน เพื่อไม่ให้ดูดมาเป็น scanOut
+        const cleanedForTime = rest.replace(/\d{1,2}:\d{2}\s*ชม\.?/g, '');
+        const timeMatches = cleanedForTime.match(/(\d{1,2}:\d{2})\s*(น\.)?/g);
         if (timeMatches && timeMatches.length >= 2) {
           scanIn = timeMatches[0].replace('น.', '').trim();
           scanOut = timeMatches[1].replace('น.', '').trim();

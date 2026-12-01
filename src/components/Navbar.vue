@@ -54,6 +54,21 @@ const thaiYears = computed(() => {
 
 const unresolvedBadge = computed(() => store.unresolvedCount);
 
+// Compact last sync time badge (e.g. "10:35" or "หมดอายุ")
+const lastSyncShortText = computed(() => {
+  if (!store.cloudSync.isConnected) return '';
+  if (store.cloudSync.isSyncing) return 'กำลังซิงค์...';
+  if (store.cloudSync.isTokenExpired) return 'หมดอายุ';
+  if (!store.cloudSync.lastSyncTime) return 'ซิงค์แล้ว';
+  try {
+    const d = new Date(store.cloudSync.lastSyncTime);
+    if (Number.isNaN(d.getTime())) return 'ซิงค์แล้ว';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  } catch {
+    return 'ซิงค์แล้ว';
+  }
+});
+
 // Short Thai months (ม.ค., ก.พ., ...)
 const shortThaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 </script>
@@ -189,12 +204,12 @@ const shortThaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', '
           <!-- Cloud Sync Quick Status & Button -->
           <button 
             @click="handleCloudClick"
-            class="relative w-9 sm:w-10 h-9 sm:h-10 flex items-center justify-center rounded-xl transition touch-manipulation cursor-pointer active:scale-90"
+            class="relative min-h-[36px] sm:min-h-[38px] px-2.5 flex items-center justify-center space-x-1.5 rounded-xl transition touch-manipulation cursor-pointer active:scale-95 border border-transparent"
             :class="[
               store.cloudSync.isConnected 
                 ? (store.cloudSync.isTokenExpired 
-                    ? 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/40' 
-                    : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40')
+                    ? 'text-amber-600 dark:text-amber-400 bg-amber-50/70 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-900/50 hover:bg-amber-100/70' 
+                    : 'text-emerald-700 dark:text-emerald-400 bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200/70 dark:border-emerald-900/50 hover:bg-emerald-100/60')
                 : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
             ]"
             :title="store.cloudSync.isConnected 
@@ -205,14 +220,20 @@ const shortThaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', '
                       : 'ซิงค์กับ Google Drive แล้ว (คลิกเพื่อซิงค์ทันที)')) 
               : 'เชื่อมต่อ Google Drive ส่วนตัว (คลิกเพื่อตั้งค่า)'"
           >
-            <RefreshCw v-if="store.cloudSync.isSyncing" class="w-4 h-4 animate-spin text-emerald-600 dark:text-emerald-400" />
-            <Cloud v-else class="w-4 h-4" />
+            <RefreshCw v-if="store.cloudSync.isSyncing" class="w-4 h-4 animate-spin text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <Cloud v-else class="w-4 h-4 shrink-0" />
+            <span
+              v-if="lastSyncShortText"
+              class="hidden xl:inline text-[11px] font-semibold leading-none whitespace-nowrap"
+            >
+              {{ lastSyncShortText }}
+            </span>
             
             <!-- Status dot: Amber if expired, Green if active -->
             <span 
               v-if="store.cloudSync.isConnected && !store.cloudSync.isSyncing"
               :class="[
-                'absolute top-2 right-2 w-1.5 h-1.5 rounded-full ring-2 ring-white dark:ring-slate-900',
+                'absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ring-2 ring-white dark:ring-slate-900 xl:hidden',
                 store.cloudSync.isTokenExpired ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
               ]"
             ></span>
@@ -260,14 +281,27 @@ const shortThaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', '
           :key="idx"
           @click="store.setMonth(idx + 1)"
           type="button"
+          :title="store.yearMonthCounts[idx + 1] ? `${THAI_MONTHS[idx]} ${store.currentYear} • มีบันทึก OT ${store.yearMonthCounts[idx + 1]} วัน` : `${THAI_MONTHS[idx]} ${store.currentYear}`"
           :class="[
-            'min-h-[34px] px-3 py-1 text-xs font-semibold rounded-xl transition whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer select-none relative',
+            'min-h-[34px] px-3 py-1 text-xs font-semibold rounded-xl transition whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer select-none relative inline-flex items-center space-x-1',
             store.currentMonth === (idx + 1)
               ? 'bg-primary text-white shadow-xs font-bold'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200'
           ]"
         >
           <span>{{ shortM }}</span>
+          <!-- Count badge for months that already have OT logs -->
+          <span
+            v-if="store.yearMonthCounts[idx + 1] > 0"
+            :class="[
+              'text-[9px] leading-none font-bold px-1.5 py-0.5 rounded-full',
+              store.currentMonth === (idx + 1)
+                ? 'bg-white/25 text-white'
+                : 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300'
+            ]"
+          >
+            {{ store.yearMonthCounts[idx + 1] }}
+          </span>
           <!-- Dot indicator for system real-time current month -->
           <span 
             v-if="store.currentYear === store.systemToday.year && (idx + 1) === store.systemToday.month"

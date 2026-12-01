@@ -1,10 +1,11 @@
 <script setup>
-import { ref, watch, computed, onMounted, onUnmounted } from 'vue';
+import { ref, watch, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { useToast } from 'vue-toastification';
 import { useOtStore } from '../stores/otStore';
 import { THAI_MONTHS } from '../services/pdfParser';
 import { getThaiHoliday, isWeekend, calculateCivilServiceOtHours, getCivilServiceReportTimes } from '../services/thaiHolidays';
-import { X, Trash2, Clock, Check, Sparkles, AlertCircle, Calendar, ArrowRight, Keyboard, Plus, Minus, Edit3, List } from 'lucide-vue-next';
+import { parseTaskItems, serializeTaskItems } from '../services/exportService';
+import { X, Trash2, Clock, Check, Sparkles, AlertCircle, Calendar, ArrowRight, Keyboard, Plus, Minus, Edit3, List, ChevronLeft, ChevronRight, Copy } from 'lucide-vue-next';
 
 const props = defineProps({
   show: Boolean,
@@ -14,6 +15,20 @@ const props = defineProps({
 const emit = defineEmits(['close', 'next-day']);
 const store = useOtStore();
 const toast = useToast();
+
+const DEFAULT_TASK_TEXT = 'ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย';
+const taskItems = ref([DEFAULT_TASK_TEXT]);
+const taskInputRefs = ref([]);
+const confirmDeletePending = ref(false);
+let deleteConfirmTimer = null;
+
+function resetDeleteConfirm() {
+  confirmDeletePending.value = false;
+  if (deleteConfirmTimer) {
+    clearTimeout(deleteConfirmTimer);
+    deleteConfirmTimer = null;
+  }
+}
 
 const form = ref({
   day: 1,
@@ -36,6 +51,7 @@ const holidayInfo = computed(() => {
 // Function to load log data for specified day
 function populateForm(day) {
   if (!day) return;
+  resetDeleteConfirm();
   const existing = store.logsByDay[day];
   const scan = store.scansByDay[day];
 
@@ -46,6 +62,8 @@ function populateForm(day) {
     if (form.value.hours > maxH) {
       form.value.hours = maxH;
     }
+    const parsedTasks = parseTaskItems(existing, '');
+    taskItems.value = parsedTasks.length > 0 ? parsedTasks : [''];
   } else {
     // Determine if day is a holiday from store (respects custom overrides)
     const dayInfo = store.getDayHolidayInfo(day);
@@ -69,19 +87,21 @@ function populateForm(day) {
       }
     }
 
+    const defaultDesc = store.presets[0]?.description || DEFAULT_TASK_TEXT;
     form.value = {
       day,
       dayType,
       startTime: defaultStart,
       endTime: defaultEnd,
       hours: defaultHours,
-      taskDesc: store.presets[0]?.description || 'ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย',
+      taskDesc: defaultDesc,
       jid: '',
       project: '',
       isClaimed: true,
       scanIn: scan?.scanIn || '',
       scanOut: scan?.scanOut || '',
     };
+    taskItems.value = [defaultDesc];
   }
 }
 
@@ -118,6 +138,7 @@ function handleDayTypeChange(type) {
 // Calculate hours automatically when start/end time changes (Free input, no overwriting)
 function calculateHours() {
   if (!form.value.startTime || !form.value.endTime) return;
+  const prevHours = Number(form.value.hours) || 0;
   const calculated = calculateCivilServiceOtHours({
     dayType: form.value.dayType,
     startTime: form.value.startTime,
@@ -125,7 +146,11 @@ function calculateHours() {
   });
 
   const maxH = form.value.dayType === 'holiday' ? 7 : 4;
-  form.value.hours = Math.min(maxH, Math.max(0, calculated));
+  const nextHours = Math.min(maxH, Math.max(0, calculated));
+  form.value.hours = nextHours;
+  if (prevHours === 0 && nextHours > 0) {
+    form.value.isClaimed = true;
+  }
 }
 
 // Watch hours input to enforce 7-hour cap on holiday and 4-hour cap on weekday
@@ -134,6 +159,10 @@ function handleHoursInput() {
   const maxH = form.value.dayType === 'holiday' ? 7 : 4;
   if (h > maxH) {
     form.value.hours = maxH;
+    h = maxH;
+  }
+  if (h > 0 && !form.value.isClaimed) {
+    form.value.isClaimed = true;
   }
 }
 
@@ -192,6 +221,7 @@ function applyQuickWeekdayHours(h) {
   form.value.startTime = '16:30';
   const targetH = Math.min(4, Math.max(1, h));
   form.value.hours = targetH;
+  form.value.isClaimed = true;
   const endH = 16 + targetH;
   form.value.endTime = `${String(endH).padStart(2, '0')}:30`;
 }
@@ -203,14 +233,17 @@ function applyHolidayShift(type) {
     form.value.startTime = '08:30';
     form.value.endTime = '16:30';
     form.value.hours = 7;
+    form.value.isClaimed = true;
   } else if (type === 'morning') {
     form.value.startTime = '08:30';
     form.value.endTime = '11:30';
     form.value.hours = 3;
+    form.value.isClaimed = true;
   } else if (type === 'afternoon') {
     form.value.startTime = '13:30';
     form.value.endTime = '16:30';
     form.value.hours = 3;
+    form.value.isClaimed = true;
   } else if (typeof type === 'number') {
     applyQuickHolidayHours(type);
   }
@@ -220,6 +253,7 @@ function applyQuickHolidayHours(h) {
   form.value.dayType = 'holiday';
   const targetH = Math.min(7, Math.max(1, h));
   form.value.hours = targetH;
+  form.value.isClaimed = true;
   if (targetH === 7) {
     form.value.startTime = '08:30';
     form.value.endTime = '16:30';
@@ -276,24 +310,124 @@ const reportTimesPreview = computed(() => {
   });
 });
 
-// Apply quick preset text
+// Multi-task list helpers
+const nonEmptyTaskCount = computed(() =>
+  taskItems.value.filter(t => String(t || '').trim().length > 0).length
+);
+
+async function addTaskItem(focusNew = true) {
+  taskItems.value.push('');
+  if (focusNew) {
+    await nextTick();
+    const lastIdx = taskItems.value.length - 1;
+    const el = taskInputRefs.value[lastIdx];
+    if (el && typeof el.focus === 'function') el.focus();
+  }
+}
+
+function removeTaskItem(idx) {
+  if (taskItems.value.length <= 1) {
+    taskItems.value = [''];
+    return;
+  }
+  taskItems.value.splice(idx, 1);
+}
+
+function handleTaskKeyDown(idx, e) {
+  // Press Enter (without Shift/Ctrl/Cmd) to add next task row immediately
+  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    const currentText = String(taskItems.value[idx] || '').trim();
+    if (currentText) {
+      addTaskItem(true);
+    }
+  }
+}
+
+function isPresetSelected(text) {
+  const norm = String(text || '').trim().replace(/^[-•*–—]\s*/, '').trim();
+  return taskItems.value.some(t => String(t || '').trim().replace(/^[-•*–—]\s*/, '').trim() === norm);
+}
+
+// Smart toggle preset: adds as new item without overwriting existing work, or removes if already selected
 function applyPreset(text) {
-  form.value.taskDesc = text;
+  const norm = String(text || '').trim().replace(/^[-•*–—]\s*/, '').trim();
+  if (!norm) return;
+
+  const existingIdx = taskItems.value.findIndex(
+    t => String(t || '').trim().replace(/^[-•*–—]\s*/, '').trim() === norm
+  );
+  if (existingIdx >= 0) {
+    removeTaskItem(existingIdx);
+    return;
+  }
+
+  // If single empty or untouched default task, replace slot 0 cleanly; otherwise append as a new bullet
+  if (taskItems.value.length === 1) {
+    const first = String(taskItems.value[0] || '').trim();
+    if (!first || first === DEFAULT_TASK_TEXT) {
+      taskItems.value[0] = norm;
+      return;
+    }
+  }
+  taskItems.value.push(norm);
+}
+
+const daysInCurrentMonth = computed(() => {
+  const y = store.currentYear - 543;
+  return new Date(y, store.currentMonth, 0).getDate();
+});
+
+function goPrevDay() {
+  if (props.day > 1) {
+    emit('next-day', props.day - 1);
+  }
+}
+
+function goNextDay() {
+  if (props.day < daysInCurrentMonth.value) {
+    emit('next-day', props.day + 1);
+  }
+}
+
+// Find latest logged task description in this month (preferring earlier days before current day)
+const previousTaskCandidate = computed(() => {
+  const withDesc = (store.dailyLogs || [])
+    .filter(l => Number(l.day) !== Number(props.day) && parseTaskItems(l, '').length > 0);
+  if (withDesc.length === 0) return null;
+  const before = withDesc
+    .filter(l => Number(l.day) < Number(props.day))
+    .sort((a, b) => Number(b.day) - Number(a.day));
+  if (before.length > 0) return before[0];
+  return withDesc.sort((a, b) => Number(b.day) - Number(a.day))[0];
+});
+
+function copyLatestTask() {
+  if (!previousTaskCandidate.value) return;
+  const prevItems = parseTaskItems(previousTaskCandidate.value, '');
+  if (prevItems.length > 0) {
+    taskItems.value = [...prevItems];
+    toast?.success?.(`ดึงรายละเอียดงานจากวันที่ ${previousTaskCandidate.value.day} (${prevItems.length} รายการ) เรียบร้อย`, { timeout: 1800 });
+  }
 }
 
 // Sync times to PDF scan (use actual scanned times)
 function syncToScan() {
   if (scanInfo.value) {
     if (form.value.dayType === 'holiday') {
-      const otH = Math.min(7, scanInfo.value.otHours || 7);
+      const otH = Math.min(7, Number(scanInfo.value.otHours) || 0);
+      if (otH <= 0) return;
       form.value.startTime = scanInfo.value.scanIn || '08:30';
       form.value.endTime = scanInfo.value.scanOut || '16:30';
       form.value.hours = otH;
+      form.value.isClaimed = true;
     } else {
-      const otH = Math.min(4, scanInfo.value.otHours || 0);
+      const otH = Math.min(4, Number(scanInfo.value.otHours) || 0);
+      if (otH <= 0) return;
       form.value.startTime = '16:30';
       form.value.endTime = scanInfo.value.otEndTime || `${16 + otH}:30`;
       form.value.hours = otH;
+      form.value.isClaimed = true;
     }
   }
 }
@@ -320,13 +454,21 @@ async function syncCustomHolidayWithDayType() {
   }
 }
 
+function buildSavePayload() {
+  const cleanedTasks = parseTaskItems(taskItems.value.join('\n'), DEFAULT_TASK_TEXT);
+  const taskDesc = serializeTaskItems(cleanedTasks) || DEFAULT_TASK_TEXT;
+  return {
+    ...form.value,
+    taskDesc,
+    tasks: cleanedTasks,
+    date: `${props.day} ${THAI_MONTHS[store.currentMonth - 1]} ${store.currentYear}`,
+  };
+}
+
 async function handleSave() {
   try {
     await syncCustomHolidayWithDayType();
-    await store.saveLog({
-      ...form.value,
-      date: `${props.day} ${THAI_MONTHS[store.currentMonth - 1]} ${store.currentYear}`,
-    });
+    await store.saveLog(buildSavePayload());
   } catch (err) {
     console.error('Save daily log failed:', err);
     toast?.error?.('เกิดข้อผิดพลาดในการบันทึกข้อมูล');
@@ -339,10 +481,7 @@ async function handleSave() {
 async function handleSaveAndNext() {
   try {
     await syncCustomHolidayWithDayType();
-    await store.saveLog({
-      ...form.value,
-      date: `${props.day} ${THAI_MONTHS[store.currentMonth - 1]} ${store.currentYear}`,
-    });
+    await store.saveLog(buildSavePayload());
   } catch (err) {
     console.error('Save and next failed:', err);
     toast?.error?.('เกิดข้อผิดพลาดในการบันทึกข้อมูล');
@@ -359,6 +498,16 @@ async function handleSaveAndNext() {
 }
 
 async function handleDelete() {
+  if (!confirmDeletePending.value) {
+    confirmDeletePending.value = true;
+    deleteConfirmTimer = setTimeout(() => {
+      confirmDeletePending.value = false;
+      deleteConfirmTimer = null;
+    }, 3500);
+    return;
+  }
+
+  resetDeleteConfirm();
   try {
     const existing = store.logsByDay[props.day];
     await store.deleteLog(existing?.id, props.day);
@@ -393,28 +542,51 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  resetDeleteConfirm();
   window.removeEventListener('keydown', handleModalKey);
 });
 </script>
 
 <template>
-  <div v-if="show" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
+  <div v-if="show" @click.self="emit('close')" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
     <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden transform transition-all flex flex-col max-h-[92vh]">
       
       <!-- Modal Header (Sticky Top) -->
-      <div class="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center shrink-0">
-        <div>
-          <h3 class="text-base font-bold text-slate-800 dark:text-slate-100">
+      <div class="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center gap-2 shrink-0">
+        <div class="min-w-0">
+          <h3 class="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-100 truncate">
             บันทึกการทำงาน OT วันที่ {{ day }} {{ THAI_MONTHS[store.currentMonth - 1] }} {{ store.currentYear }}
           </h3>
           <p class="text-xs text-secondary dark:text-slate-400">กรอกข้อมูลเวลาและเนื้องานที่ปฏิบัติ</p>
         </div>
-        <button 
-          @click="emit('close')" 
-          class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-2 rounded-xl min-w-[38px] min-h-[38px] flex items-center justify-center active:scale-90 transition touch-manipulation cursor-pointer"
-        >
-          <X class="w-5 h-5" />
-        </button>
+        <div class="flex items-center space-x-1 shrink-0">
+          <div class="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5 shadow-2xs">
+            <button
+              @click="goPrevDay"
+              :disabled="day <= 1"
+              type="button"
+              title="ไปวันก่อนหน้า"
+              class="w-7 h-7 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              <ChevronLeft class="w-4 h-4" />
+            </button>
+            <button
+              @click="goNextDay"
+              :disabled="day >= daysInCurrentMonth"
+              type="button"
+              title="ไปวันถัดไป"
+              class="w-7 h-7 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              <ChevronRight class="w-4 h-4" />
+            </button>
+          </div>
+          <button 
+            @click="emit('close')" 
+            class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-2 rounded-xl min-w-[36px] min-h-[36px] flex items-center justify-center active:scale-90 transition touch-manipulation cursor-pointer"
+          >
+            <X class="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       <!-- Modal Body (Scrollable Middle) -->
@@ -422,20 +594,26 @@ onUnmounted(() => {
         
         <!-- Scan Reference Banner if available -->
         <div v-if="scanInfo" class="p-3 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50 rounded-xl text-xs space-y-1.5">
-          <div class="flex justify-between items-center">
+          <div class="flex justify-between items-center gap-2">
             <span class="font-bold text-blue-900 dark:text-blue-200 flex items-center space-x-1.5">
               <Clock class="w-3.5 h-3.5 text-blue-600" />
               <span>ข้อมูลจากรายงานสแกนเวลา (PDF):</span>
             </span>
             <button 
-              v-if="scanInfo.otHours > 0 || scanInfo.scanOut"
+              v-if="scanInfo.otHours > 0"
               @click="syncToScan"
               type="button" 
-              class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold inline-flex items-center space-x-1 shadow-xs transition cursor-pointer"
+              class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold inline-flex items-center space-x-1 shadow-xs transition cursor-pointer shrink-0"
             >
               <Sparkles class="w-3.5 h-3.5" />
               <span>ใช้เวลาตามสแกน ({{ scanInfo.otHours }} ชม.)</span>
             </button>
+            <span
+              v-else-if="scanInfo.scanOut"
+              class="text-[11px] px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-medium shrink-0"
+            >
+              ยังไม่ถึงเกณฑ์ OT 1 ชม.
+            </span>
           </div>
           <div class="text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
             <span>เข้า: <strong class="text-slate-800 dark:text-slate-200">{{ scanInfo.scanIn || '-' }} น.</strong></span>
@@ -688,51 +866,94 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Report Time Alignment Preview -->
-          <div v-if="form.hours > 0" class="flex items-center justify-between text-[11px] px-3 py-1.5 bg-slate-100 dark:bg-slate-800 rounded-xl text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
-            <span class="flex items-center space-x-1">
-              <Clock class="w-3.5 h-3.5 text-slate-500" />
-              <span>เวลาที่จะระบุในรายงาน (Excel):</span>
+          <!-- Unified Compact Summary Bar: Report Time Alignment + Amount Preview -->
+          <div class="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 px-3 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center space-x-1.5 text-slate-600 dark:text-slate-300">
+              <Clock class="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span v-if="form.hours > 0">
+                รายงาน Excel: <strong class="text-slate-800 dark:text-slate-100">{{ reportTimesPreview.startTime }} - {{ reportTimesPreview.endTime }} น.</strong>
+              </span>
+              <span v-else class="text-slate-400">
+                {{ form.dayType === 'holiday' ? 'วันหยุด 08:30–16:30 น. (สูงสุด 7 ชม.)' : 'วันปกติหลัง 16:30 น. (สูงสุด 4 ชม.)' }}
+              </span>
+            </div>
+            <div class="text-sm font-bold text-primary">
+              {{ calculatedAmount.toLocaleString() }} บาท
+              <span class="text-[11px] font-medium text-amber-800/80 dark:text-amber-300/80">({{ form.hours }} ชม. × {{ currentRate }} บ.)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Multi-Task Descriptions (1 วันลงได้หลายรายการ) -->
+        <div class="space-y-2">
+          <div class="flex flex-wrap justify-between items-center gap-1.5">
+            <div class="flex items-center space-x-2">
+              <label class="text-xs font-bold text-slate-800 dark:text-slate-200">รายละเอียดงานที่ปฏิบัติ</label>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
+                {{ Math.max(1, nonEmptyTaskCount) }} รายการ
+              </span>
+            </div>
+            <button
+              v-if="previousTaskCandidate"
+              @click="copyLatestTask"
+              type="button"
+              class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-primary/10 hover:text-primary border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition cursor-pointer active:scale-95"
+              :title="'คัดลอกข้อความงานจากวันที่ ' + previousTaskCandidate.day"
+            >
+              <Copy class="w-3 h-3" />
+              <span>ดึงงานล่าสุด (วันที่ {{ previousTaskCandidate.day }})</span>
+            </button>
+          </div>
+
+          <!-- Task Rows -->
+          <div class="space-y-2">
+            <div
+              v-for="(task, idx) in taskItems"
+              :key="idx"
+              class="flex items-start gap-2 group"
+            >
+              <span class="w-6 h-6 mt-2 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center justify-center shrink-0 select-none">
+                {{ idx + 1 }}
+              </span>
+              <textarea
+                :ref="(el) => { if (el) taskInputRefs[idx] = el; }"
+                v-model="taskItems[idx]"
+                @keydown="handleTaskKeyDown(idx, $event)"
+                rows="2"
+                :placeholder="idx === 0 ? 'เช่น ปรับปรุงข้อมูล API สิทธิบัตร... (กด Enter เพื่อเพิ่มข้อถัดไป)' : 'ระบุรายละเอียดงานรายการที่ ' + (idx + 1) + '...'"
+                class="flex-1 text-sm p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-primary leading-snug resize-y"
+              ></textarea>
+              <button
+                v-if="taskItems.length > 1"
+                @click="removeTaskItem(idx)"
+                type="button"
+                title="ลบรายการงานนี้"
+                class="mt-1.5 w-7 h-7 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center transition cursor-pointer shrink-0"
+              >
+                <X class="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 pt-0.5">
+            <button
+              @click="addTaskItem(true)"
+              type="button"
+              class="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-primary hover:text-primary hover:bg-primary/5 text-xs font-semibold text-slate-600 dark:text-slate-300 transition cursor-pointer active:scale-95"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>เพิ่มรายการงาน</span>
+            </button>
+            <span class="text-[11px] text-slate-400 dark:text-slate-500">
+              แต่ละข้อจะแยกเป็นบรรทัด <code>- ...</code> ในเอกสาร Word
             </span>
-            <span class="font-bold text-slate-800 dark:text-slate-100">{{ reportTimesPreview.startTime }} - {{ reportTimesPreview.endTime }} น. ({{ form.hours }} ชม.)</span>
           </div>
-
-          <p v-if="form.dayType === 'holiday'" class="text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50/80 dark:bg-amber-950/30 p-2 rounded-xl border border-amber-200 dark:border-amber-900/40 flex items-center space-x-1.5">
-            <AlertCircle class="w-3.5 h-3.5 shrink-0 text-amber-600" />
-            <span>วันหยุดราชการ: คำนวณช่วง 08:30 - 16:30 น. (หักพักเที่ยง 12:00 - 13:00 น. สูงสุด 7 ชม./วัน)</span>
-          </p>
-          <p v-else class="text-[11px] text-blue-700 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/30 p-2 rounded-xl border border-blue-200 dark:border-blue-900/40 flex items-center space-x-1.5">
-            <AlertCircle class="w-3.5 h-3.5 shrink-0 text-blue-600" />
-            <span>วันทำการปกติ: ปฏิบัติงานช่วงหลัง 16:30 น. (สูงสุดไม่เกิน 4 ชม./วัน = เลิกงานไม่เกิน 20:30 น.)</span>
-          </p>
         </div>
 
-        <!-- Amount Preview Card -->
-        <div class="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 p-3 rounded-xl flex justify-between items-center text-xs">
-          <span class="text-amber-800 dark:text-amber-300 font-medium">ยอดเงินตอบแทนที่จะได้รับ:</span>
-          <span class="text-base font-bold text-primary">
-            {{ calculatedAmount }} บาท ({{ form.hours }} ชม. × {{ currentRate }} บ.)
-          </span>
-        </div>
-
-        <!-- Task Description -->
+        <!-- Quick Presets (Smart Multi-Select Tags) -->
         <div>
-          <div class="flex justify-between items-center mb-1">
-            <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">รายละเอียดงานที่ปฏิบัติ</label>
-            <span class="text-[11px] text-slate-400">จะนำไปแสดงในเอกสาร Word รายงานผล</span>
-          </div>
-          <textarea 
-            v-model="form.taskDesc" 
-            rows="2"
-            placeholder="เช่น ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย..."
-            class="w-full text-sm p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-primary"
-          ></textarea>
-        </div>
-
-        <!-- Quick Presets -->
-        <div>
-          <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5 uppercase tracking-wide">
-            ข้อความงานที่ใช้บ่อย (คลิกเลือกได้ทันที):
+          <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
+            ข้อความงานที่ใช้บ่อย (คลิกเพื่อเพิ่มต่อท้าย หรือคลิกซ้ำเพื่อเอาออก):
           </label>
           <div class="flex flex-wrap gap-1.5">
             <button 
@@ -741,13 +962,15 @@ onUnmounted(() => {
               @click="applyPreset(preset.description)"
               type="button"
               :class="[
-                'min-h-[34px] text-xs px-3 py-1.5 rounded-full border transition active:scale-95 touch-manipulation select-none cursor-pointer',
-                form.taskDesc === preset.description
+                'min-h-[32px] text-xs px-2.5 py-1 rounded-full border transition active:scale-95 touch-manipulation select-none cursor-pointer inline-flex items-center space-x-1',
+                isPresetSelected(preset.description)
                   ? 'bg-primary text-white border-primary font-bold shadow-xs'
                   : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
               ]"
             >
-              {{ preset.title }}
+              <Check v-if="isPresetSelected(preset.description)" class="w-3 h-3 shrink-0" />
+              <Plus v-else class="w-3 h-3 opacity-60 shrink-0" />
+              <span>{{ preset.title }}</span>
             </button>
           </div>
         </div>
@@ -774,10 +997,15 @@ onUnmounted(() => {
             v-if="store.logsByDay[day]"
             @click="handleDelete"
             type="button" 
-            class="min-h-[40px] inline-flex items-center space-x-1 text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 p-2 rounded-xl transition active:scale-95 touch-manipulation cursor-pointer"
+            :class="[
+              'min-h-[40px] inline-flex items-center space-x-1.5 text-xs px-2.5 py-2 rounded-xl transition active:scale-95 touch-manipulation cursor-pointer font-semibold',
+              confirmDeletePending
+                ? 'bg-red-600 text-white hover:bg-red-700 shadow-sm'
+                : 'text-red-600 hover:text-red-800 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40'
+            ]"
           >
             <Trash2 class="w-4 h-4" />
-            <span>ลบรายการ</span>
+            <span>{{ confirmDeletePending ? 'กดอีกครั้งเพื่อยืนยันลบ' : 'ลบรายการ' }}</span>
           </button>
         </div>
 

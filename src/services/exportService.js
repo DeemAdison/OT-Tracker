@@ -24,6 +24,39 @@ export function toThaiNumerals(val) {
   return String(val).replace(/[0-9]/g, d => thaiDigits[parseInt(d, 10)]);
 }
 
+/**
+ * แยกรายละเอียดงาน 1 วันออกเป็นรายการย่อย (รองรับทั้งรูปแบบเดิมที่เป็น string และหลายบรรทัด/tasks array)
+ * ตัดเครื่องหมาย "- " หรือ "• " นำหน้าออกอัตโนมัติเพื่อไม่ให้ซ้ำซ้อนตอนส่งออกเอกสาร Word
+ */
+export function parseTaskItems(logOrText, fallback = 'ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย') {
+  let rawList = [];
+  if (logOrText && typeof logOrText === 'object') {
+    if (Array.isArray(logOrText.tasks) && logOrText.tasks.length > 0) {
+      rawList = logOrText.tasks;
+    } else if (typeof logOrText.taskDesc === 'string') {
+      rawList = logOrText.taskDesc.split(/\r?\n/);
+    }
+  } else if (typeof logOrText === 'string') {
+    rawList = logOrText.split(/\r?\n/);
+  }
+
+  const cleaned = rawList
+    .map(item => String(item ?? '').trim().replace(/^[-•*–—]\s*/, '').trim())
+    .filter(Boolean);
+
+  if (cleaned.length === 0 && fallback) {
+    return [fallback];
+  }
+  return cleaned;
+}
+
+export function serializeTaskItems(items) {
+  const cleaned = (Array.isArray(items) ? items : [])
+    .map(item => String(item ?? '').trim().replace(/^[-•*–—]\s*/, '').trim())
+    .filter(Boolean);
+  return cleaned.join('\n');
+}
+
 // Convert number to Thai Baht text (e.g. 1001 -> หนึ่งพันเอ็ดบาทถ้วน, 1220 -> หนึ่งพันสองร้อยยี่สิบบาทถ้วน)
 export function thaiBahtText(amount) {
   if (!amount || Number(amount) === 0) return 'ศูนย์บาทถ้วน';
@@ -287,12 +320,13 @@ export async function exportToExcel({ settings, year, month, logs }) {
   let totalH = 0;
 
   for (const log of logs) {
-    if (!log.isClaimed || !log.hours || log.day > numDaysInMonth) continue;
-    logsMap[log.day] = log;
+    const hrs = Number(log.hours) || 0;
+    if (!log.isClaimed || hrs <= 0 || Number(log.day) > numDaysInMonth) continue;
+    logsMap[Number(log.day)] = { ...log, hours: hrs };
     if (log.dayType === 'holiday') {
-      totalH += log.hours;
+      totalH += hrs;
     } else {
-      totalW += log.hours;
+      totalW += hrs;
     }
   }
 
@@ -444,22 +478,43 @@ export async function exportToWord({ settings, year, month, logs }) {
   const templateBuffer = base64ToArrayBuffer(TEMPLATE_DOCX_BASE64);
   const zip = await JSZip.loadAsync(templateBuffer);
 
-  // Build daily XML list
+  // Margins in dxa (1 cm = ~567 dxa, 1 inch = 1440 dxa)
+  // Default top margin: 1.5 cm (851 dxa) instead of 1 inch (1440 dxa) to avoid excessive top margin
+  const topCm = Number(settings.wordTopMargin) > 0 ? Number(settings.wordTopMargin) : 1.5;
+  const topDxa = Math.round(topCm * 567);
+  // Default margins: Left 2.54 cm (1440 dxa), Right 2.54 cm (1440 dxa), Bottom 1.5 cm (851 dxa)
+  const leftDxa = 1440;
+  const rightDxa = 1440;
+  const bottomDxa = 851;
+
+  // Build daily XML list with explicit spacing (supports multiple task items per day cleanly)
   let dailyXml = '';
+  let totalTaskParagraphs = 0;
   for (const l of activeLogs) {
     const thaiDay = toThaiNumerals(l.day);
-    const taskText = escapeXml(l.taskDesc || 'ปฏิบัติหน้าที่ตามที่ได้รับมอบหมาย');
-    dailyXml += `<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>วันที่ ${thaiDay} ${monthName} ${thaiYear}</w:t></w:r></w:p>`;
-    dailyXml += `<w:p><w:pPr><w:ind w:left="720"/></w:pPr><w:r><w:t>- ${taskText}</w:t></w:r></w:p>`;
+    const items = parseTaskItems(l);
+    dailyXml += `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:b/><w:sz w:val="32"/></w:rPr><w:t>วันที่ ${thaiDay} ${monthName} ${thaiYear}</w:t></w:r></w:p>`;
+    items.forEach((taskItem, idx) => {
+      const isLastOfDay = idx === items.length - 1;
+      const afterSpacing = isLastOfDay ? '60' : '0';
+      const taskText = escapeXml(taskItem);
+      dailyXml += `<w:p><w:pPr><w:spacing w:after="${afterSpacing}" w:line="240" w:lineRule="auto"/><w:ind w:left="720" w:hanging="180"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:sz w:val="32"/></w:rPr><w:t>- ${taskText}</w:t></w:r></w:p>`;
+      totalTaskParagraphs++;
+    });
   }
 
   const employeeName = escapeXml(settings.employeeName);
   const position = escapeXml(settings.position);
   const positionLevel = settings.positionLevel ? ' ' + escapeXml(settings.positionLevel) : '';
 
-  // Exact WordprocessingML identical to the template
+  // Adaptive spacing before signature (prevent overflow if many days or multi-task items)
+  const spacerBeforeSign = (activeLogs.length > 12 || totalTaskParagraphs > 16)
+    ? '<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:p>' 
+    : '<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:p><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:p>';
+
+  // Exact WordprocessingML in A4 format (11906 x 16838 dxa) with 1.5cm top margin
   const docXml = `<?xml version='1.0' encoding='UTF-8' standalone='yes'?>
-<w:document xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" xmlns:mo="http://schemas.microsoft.com/office/mac/office/2008/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:mv="urn:schemas-microsoft-com:mac:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:w10="urn:schemas-microsoft-com:office:word" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:wpi="http://schemas.microsoft.com/office/word/2010/wordprocessingInk" xmlns:wne="http://schemas.microsoft.com/office/word/2006/wordml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" mc:Ignorable="w14 wp14"><w:body><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>รายงานผลการปฏิบัติงานนอกเวลาราชการ</w:t></w:r></w:p><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>ประจำเดือน ${monthName} ${thaiYear}</w:t></w:r></w:p><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>${employeeName}</w:t></w:r></w:p><w:p/>${dailyXml}<w:p/><w:p/><w:p><w:pPr><w:ind w:right="720"/><w:jc w:val="right"/></w:pPr><w:r><w:t>ลงชื่อ......................................................</w:t><w:br/></w:r><w:r><w:t>( ${employeeName} )</w:t><w:br/></w:r><w:r><w:t>ตำแหน่ง ${position}${positionLevel}</w:t></w:r></w:p><w:sectPr w:rsidR="00FC693F" w:rsidRPr="0006063C" w:rsidSect="00034616"><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1800" w:header="720" w:footer="720" w:gutter="0"/><w:cols w:space="720"/><w:docGrid w:linePitch="360"/></w:sectPr></w:body></w:document>`;
+<w:document xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" xmlns:mo="http://schemas.microsoft.com/office/mac/office/2008/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:mv="urn:schemas-microsoft-com:mac:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:w10="urn:schemas-microsoft-com:office:word" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:wpi="http://schemas.microsoft.com/office/word/2010/wordprocessingInk" xmlns:wne="http://schemas.microsoft.com/office/word/2006/wordml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" mc:Ignorable="w14 wp14"><w:body><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:b/><w:sz w:val="32"/></w:rPr><w:t>รายงานผลการปฏิบัติงานนอกเวลาราชการ</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:b/><w:sz w:val="32"/></w:rPr><w:t>ประจำเดือน ${monthName} ${thaiYear}</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:b/><w:sz w:val="32"/></w:rPr><w:t>${employeeName}</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:p>${dailyXml}${spacerBeforeSign}<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:right="720"/><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:sz w:val="32"/></w:rPr><w:t>ลงชื่อ......................................................</w:t><w:br/></w:r><w:r><w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:sz w:val="32"/></w:rPr><w:t>( ${employeeName} )</w:t><w:br/></w:r><w:r><w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:sz w:val="32"/></w:rPr><w:t>ตำแหน่ง ${position}${positionLevel}</w:t></w:r></w:p><w:sectPr w:rsidR="00FC693F" w:rsidRPr="0006063C" w:rsidSect="00034616"><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${topDxa}" w:right="${rightDxa}" w:bottom="${bottomDxa}" w:left="${leftDxa}" w:header="360" w:footer="360" w:gutter="0"/><w:cols w:space="720"/><w:docGrid w:linePitch="360"/></w:sectPr></w:body></w:document>`;
 
   zip.file('word/document.xml', docXml);
   const blob = await zip.generateAsync({
@@ -478,7 +533,8 @@ export async function exportDatabaseBackup() {
   const data = await createBackupData();
   const jsonStr = JSON.stringify(data, null, 2);
   const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
-  const dateStr = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const defaultFilename = `OT_Tracker_Backup_${dateStr}.json`;
   return await saveFileWithPicker(blob, defaultFilename, 'json');
 }

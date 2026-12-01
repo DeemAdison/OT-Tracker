@@ -883,6 +883,32 @@
         - macOS Desktop App: `OT Tracker.app`, `OT_Tracker_Setup.pkg`, `OT_Tracker_macOS.zip`
         - Windows Installer: `OT_Tracker_Setup.exe`
         - Android App: อัปเดต Assets ล่าสุดลงใน `android-app/app/src/main/assets/`
+    - **ปรับลดและปรับแต่งระยะขอบบนเอกสารรายงานผล Word (.docx) ให้กระชับ สวยงาม (Word Top Margin Optimization):**
+      - **1. ตรวจสอบและวิเคราะห์ปัญหา:**
+        - เดิมเอกสาร Word กำหนดขนาดหน้ากระดาษเป็น US Letter (`12240 x 15840 dxa`) และมีระยะขอบบน (`w:top`) กว้างถึง `1440 dxa` (2.54 ซม. หรือ 1 นิ้วเต็ม) พร้อมกับไม่มีการระบุระยะห่างบรรทัดหัวเรื่อง (`<w:spacing w:after="0"/>`) ทำให้เมื่อเปิดไฟล์ Word หัวข้อรายงานอยู่ต่ำลงมาจากขอบกระดาษมากเกินไป และทำให้เนื้อหาล้นไปหน้าที่ 2 ได้ง่าย
+      - **2. ปรับปรุงการสร้างเอกสาร Word (`src/services/exportService.js`):**
+        - ปรับขนาดกระดาษมาตรฐานเป็น **A4** (`11906 x 16838 dxa`) ตามแบบราชการไทย
+        - ปรับลดระยะขอบบนเริ่มต้นจาก 2.54 ซม. (1440 dxa) ลงเหลือ **1.5 ซม. (851 dxa)** ตรงตามไฟล์ตัวอย่างจริง (`รายงานผลการปฏิบัติงานนอกเวลาราชการ.docx` เดือนพฤษภาคม)
+        - ปรับระยะขอบซ้าย-ขวาเป็น 2.54 ซม. (1440 dxa) และขอบล่างเป็น 1.5 ซม. (851 dxa)
+        - เพิ่ม `<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>` ให้กับ 3 บรรทัดหัวเรื่อง เพื่อให้หัวข้อรายงานและชื่อผู้ปฏิบัติงานชิดกระชับสวยงาม ไม่ทิ้งระยะเว้ากว้าง
+        - ปรับช่องไฟก่อนช่องลงลายมือชื่อแบบ Smart Adaptive Spacing (หากมีรายการมากกว่า 12 วันจะลดช่องว่าง เพื่อให้พอดีในหน้าเดียวเสมอ)
+      - **3. เพิ่มฟังก์ชันการปรับแต่งระยะขอบบนอย่างอิสระ:**
+        - เพิ่มการตั้งค่า `wordTopMargin` ในฐานข้อมูลและการตั้งค่าระบบ (`SettingsModal.vue`): ให้ผู้ใช้สามารถเลือกได้ระหว่าง `1.0 ซม.` (แคบพิเศษ), `1.5 ซม.` (แนะนำ), `2.0 ซม.` (ปานกลาง) หรือ `2.54 ซม.` (1 นิ้วเดิม)
+        - เพิ่มปุ่มด่วนเลือกขนาดขอบบนใน Toolbar ของหน้าต่างตัวอย่างก่อนพิมพ์ (`PrintPreviewModal.vue`) ช่วยให้เปลี่ยนระยะขอบและดูผลลัพธ์บนจอได้ทันทีแบบ Interactive
+        - อัปเดต `generateWordHtml` ใน `printEngine.js` ให้ใช้ระยะขอบบนตามที่กำหนด สอดคล้องกับการพิมพ์และการบันทึกเป็น PDF
+      - **4. บิลด์และอัปเดตชุดโปรแกรม:**
+        - คอมไพล์ macOS App, Windows Installer, และซิงค์ Web Assets ทุกแพลตฟอร์มเรียบร้อย 100%
+  - **สร้างโครงการใหม่ "บันทึกการทำงานของเจ้าหน้าที่" (Staff Work Tracker):**
+    - ตามคำสั่งผู้ใช้: สร้างโฟลเดอร์ `/Users/dip-mac-deem/Desktop/สำหรับ (Development)/บันทึกการทำงานของเจ้าหน้าที่`
+    - พัฒนาโปรแกรมบันทึกการทำงานและรายงานผลการปฏิบัติราชการประจำเดือน คล้ายโปรแกรม OT-Tracker
+    - ถอดแบบเอกสารจริงของกรมทรัพย์สินทางปัญญา: บันทึกข้อความ (ตราครุฑ) และเอกสารแนบรายงานผล 4 ด้านงาน
+    - ส่งออก Word (.docx), Excel (.xlsx), Print/PDF Preview
+    - พร้อมแพ็กเกจ Standalone macOS App (`.app` + `.zip`) และ Windows Portable Package (`.zip`) เรียบร้อย 100%
+    - ปรับธีมเป็น "สีชมพูโรสโกลด์" (Rose Gold Edition) และยกระดับ UX/UI ให้อบอุ่น เป็นมิตร สบายตา พร้อมแบนเนอร์ทักทาย และปุ่มด่วนลอย (FAB) เรียบร้อยแล้ว
+    - ลบข้อมูลส่วนบุคคลของผู้ใช้ออกจากโค้ดและค่าเริ่มต้นของระบบบันทึกการทำงานทั้งหมด เปลี่ยนเป็น Generic Profile ที่สะอาด 100% พร้อมระบบ Initial Setup สำหรับให้ผู้ใช้กรอกข้อมูลเอง
+    - แก้ไข Title Bar ของหน้าต่างแอป และเพิ่มระบบ Auto-Sanitize ล้างข้อมูลส่วนตัวเก่าที่ตกค้างใน localStorage ออกอัตโนมัติ
+    - ปรับปรุงระบบล็อกหน้าจออัตโนมัติ (Authentication PIN Lock) เมื่อเปิดแอปและเมื่อกดปุ่มล็อกหน้าจอใน Navbar ให้ทำงานรัดกุม 100% พร้อมแป้น Numpad
+    - ยกระดับ UX/UI สำหรับมือถือ (Mobile-First): เพิ่ม Mobile Bottom Navigation Bar, ปฏิทินแสดงจุดสีพร้อม Agenda Drawer ด้านล่าง, การ์ดรายการงานบนมือถือ, และหน้าต่างบันทึกแบบ Bottom Sheet
 
 
 
@@ -892,6 +918,169 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    - ยกระดับความคมชัดของระบบ (High Definition & High Contrast UI Overhaul): เพิ่ม CSS Font Smoothing, คอนทราสต์ตัวอักษรระดับ WCAG AAA, เส้นกริดปฏิทิน 2px คมชัด, ตัวเลขวันที่เข้มเด่นชัด และขอบการ์ด/ปุ่มคมกริบ
+    - พัฒนาระบบส่งออกรายงาน Excel (.xlsx) ให้ตรงตามแบบฟอร์มราชการจริง 100% อ้างอิงจากไฟล์ `test.xlsx`:
+      - หัวเรื่อง 5 บรรทัด (ชื่อรายงาน, สถานที่ปฏิบัติงาน, ประจำเดือน/ปี, ชื่อ-สกุล, สัญญาเลขที่) ฟอนต์ TH SarabunIT๙
+      - ตาราง 5 คอลัมน์ (วัน/เดือน/ปี, รายละเอียดของงาน, ปริมาณงานมอบหมาย, ผลการปฏิบัติงาน, หมายเหตุ/อ้างอิง) พร้อมผสานเซลล์วันที่ครบถ้วน
+      - วนลูปครบทุกวันตลอดทั้งเดือน (วันหยุดมีแถวขีดกลาง ` - `)
+      - แถวสรุปผลรวมปริมาณงานตลอดงวด พร้อมสูตร SUM
+      - ลายมือชื่อผู้มอบงาน (หัวหน้า/กรรมการ) และผู้รับมอบงาน (ผู้รับจ้าง) ตรงตามแบบฟอร์มจริง
+      - เพิ่มช่องกรอกปริมาณงานมอบหมาย ผลการปฏิบัติงาน หมายเหตุ/อ้างอิง ในหน้าบันทึกงาน และอัปเดตหน้าพรีวิวให้ตรงกับ test.xlsx 100%
+    - แก้ไขปัญหาระบบ Login PIN 4 หลัก: ปรับจุดแสดงผลเป็น 4 จุดพอดี (4 Dots), แก้ไขฟังก์ชันส่งค่า PIN เข้า Store, เพิ่ม Auto-Submit เมื่อพิมพ์ครบ 4 หลัก และเพิ่มปุ่มแตะเติมรหัสเริ่มต้น 1234
+    - ยกเครื่องดีไซน์ UX/UI สู่ระดับผู้บริหาร Modern Minimal Luxury (Executive & Professional Overhaul):
+      - วิเคราะห์สาเหตุความไม่สวยงามเดิม: สีชมพูพาสเทลจ้าเกินไป เส้นขอบหนา 2px แบนเนอร์ทักทายลายดอกไม้ และอีโมจิจำนวนมาก (🌸, ✨, ☕, 🎁, ⏳) ทำให้ดูเหมือนสมุดไดอารี่วัยรุ่น
+      - ปรับเปลี่ยนสู่สไตล์ Executive Quiet Luxury (Linear / Apple Calendar / Notion):
+        - โทนสี: ขาว `#ffffff` สลับ Slate `#f8fafc` ตัดด้วย Royal Crimson (`#b31b27`) และ Slate/Steel (`#5e6266` / `#334155`) ตามกฎระบบ
+        - เส้นขอบและมิติ: เส้นกริดคมบาง 1px (`border-slate-200/80`) พร้อม Subtle Drop Shadow นุ่มนวล
+        - ปฏิทิน: ดีไซน์ Apple Calendar กริด 1px วันปัจจุบันเน้นวงกลม Crimson สง่างาม ชิปงานสีขาวพร้อมจุดกำกับหมวดหมู่
+        - การ์ดสถิติ: 4 การ์ดสไตล์ Stripe/Linear ตัวเลขคมชัด มินิมอลโพรเกรสบาร์ ถอดแบนเนอร์ทักทายลายดอกไม้ออก คืนพื้นที่ให้ข้อมูลสำคัญ
+        - ถอดอีโมจิฟุ่มเฟือยออกทั้งหมด ใช้ไอคอนเวกเตอร์ Lucide SVG คมชัด
+        - คอมไพล์ Native macOS Universal App และอัปเดตแพ็กเกจ Windows เรียบร้อย 100%
+    - ปรับแต่งระบบสำหรับงานหน้าห้องผู้บริหาร และนำโทนสีชมพูโรสโกลด์ระดับพรีเมียมกลับมา (Front Office & Luxury Rose Gold Overhaul):
+      - นำสีชมพูโรสโกลด์ (Executive Rose Gold `#b76e79`) กลับมาในสไตล์ Metallic Silk และ Blush Rose สวยหรู สง่างาม ไม่เป็นของเล่นเด็ก
+      - ปรับเปลี่ยน 4 หมวดหมู่งานให้ตรงกับภารกิจงานหน้าห้อง: งานสารบรรณ/แฟ้มเสนอเซ็น, งานนัดหมาย/วาระการประชุม, งานต้อนรับ/ห้องรับรอง, งานติดตามข้อสั่งการ
+      - ปรับชุดข้อความด่วน (Presets) สำหรับงานหน้าห้องผู้บริหาร 9 รายการ พร้อมตัวเลือกหน่วยงานหน้าห้อง (แฟ้ม/เรื่อง/ฉบับ/คณะ)
+      - คอมไพล์ Universal macOS App (`.app` + `.zip`) และชุดติดตั้ง Windows เรียบร้อยสมบูรณ์
+    - ถอดรายงานเอกสาร Word (.docx) และตัดข้อมูลฟิลด์ที่ไม่จำเป็นออกทั้งหมดตามคำขอของผู้ใช้ (Complete Word Deprecation & Field Streamlining):
+      - ถอดรายงาน Word ออกจากระบบ 100%: ถอดไลบรารี `docx` ออกจากระบบ ทำให้ขนาดแอปพลิเคชันและ JavaScript Bundle เล็กลงอย่างมาก (Vite build เร็วขึ้น)
+      - ลบฟังก์ชันสร้างรายงาน Word (`generateWordReport`) ใน `exportService.js` และลบ `exportWord()` / `groupedReportData` ใน `workStore.js`
+      - ปรับหน้าต่างพรีวิวรายงาน (`ReportPreviewModal.vue`) ให้แสดงเฉพาะตารางรายงานผลการปฏิบัติงาน Excel ตามแบบฟอร์มทางการ `test.xlsx` เท่านั้น พร้อมปุ่ม "ดาวน์โหลดไฟล์ Excel (.xlsx)" และปุ่มพิมพ์ตาราง
+      - ถอดฟิลด์สรรพนามแทนตัว (`genderPrefix`: กระผม, ดิฉัน, ข้าพเจ้า), ตำแหน่งผู้บังคับบัญชา (`supervisorTitle`), เลขที่หนังสือบันทึกข้อความ (`memoNumberPrefix`) ออกจากระบบ
+      - ถอด Checkbox "นำเข้าในรายงานประจำเดือน (Word/Excel)" (`isReported`) ออกจากหน้าบันทึกงาน และตัดคอลัมน์ "ในรายงาน" ออกจากตารางรายการงาน (`ListView.vue`)
+      - มุ่งเน้นแบบฟอร์มทางการ Excel `test.xlsx` เป็นหลัก 100% พร้อมคอมไพล์แอป macOS และชุดติดตั้ง Windows ใหม่เรียบร้อย
+    - ถอดตัวเลือก "ด้านภารกิจหน้าห้อง" และ "สถานะงาน" ออกตามภาพ พร้อมแก้ไขระบบดาวน์โหลดและพิมพ์รายงาน (Form Simplification & Native Download/Print Fixes):
+      - ถอดตัวเลือก "ด้านภารกิจหน้าห้อง *" และ "สถานะงาน" ออกจากหน้าต่างบันทึกงาน (`WorkLogModal.vue`) เพื่อลดขั้นตอนการกรอกข้อมูลที่ไม่จำเป็น
+      - ถอดคอลัมน์ด้านภารกิจและสถานะงานออกจากตารางรายการงาน (`ListView.vue`) พร้อมเพิ่มคอลัมน์ "หมายเหตุ/อ้างอิง" ให้เหมือนแบบฟอร์ม `test.xlsx` 100%
+      - ปรับปรุงการ์ดสถิติ (`KpiCards.vue`) ให้อิงตามตัวชี้วัดจริงใน `test.xlsx`: วันที่ปฏิบัติงานในงวด, จำนวนรายการภารกิจทั้งหมด, ปริมาณงานมอบหมายรวม, ผลงานแล้วเสร็จรวม
+      - แก้ไขระบบดาวน์โหลด Excel: เพิ่ม Native macOS NSSavePanel bridge ผ่าน `nativeSaveFile` ทำให้เลือกโฟลเดอร์บันทึกไฟล์ได้จริง 100% บน macOS App
+      - แก้ไขระบบพิมพ์รายงาน: พัฒนาระบบ `generateExcelReportHtml` ขนาด A4 แนวนอน พร้อมเชื่อมต่อคำสั่งพิมพ์ของระบบผ่าน `nativePrint` ใน macOS App และ isolated iframe ในเบราว์เซอร์ สั่งพิมพ์หรือ Save as PDF ได้ทันที
+    - ปรับปรุงรายงานผลการปฏิบัติงานให้ตรงตามไฟล์ตัวอย่าง (test.xlsx) 100% ทุกรายละเอียด ทั้งสี ตำแหน่ง การแบ่งหน้า และมีช่องเซ็นชื่อท้ายหน้าทุกหน้า (Signatures on Every Page):
+      - อิงตามไฟล์ตัวอย่างจริง `test.xlsx` (ชีต `ส.ค.69` และ `เดือนพย69`): ขนาดกระดาษ A4 แนวตั้ง (Portrait), Scale 80%, ฟอนต์ `TH SarabunIT๙`, เส้นขอบและระยะขอบตามมาตรฐานราชการ
+      - **ระบบจัดกลุ่มวันเข้าแต่ละหน้า (Atomic Calendar Day Chunking):** หน้าแรกบรรจุข้อมูลได้ประมาณ 18-20 แถว (เนื่องจากมีหัวเรื่อง 6 แถว + หัวตาราง 3 แถว) และหน้าถัดไปบรรจุข้อมูลได้ 22-26 แถว โดยไม่ตัดผ่ากลางวันเด็ดขาด
+      - **ช่องเซ็นชื่อท้ายหน้าทุกหน้า 100% (Signatures on Every Page):** ไม่ว่าเอกสารจะมีกี่หน้า (2 หน้า, 3 หน้า หรือ 6 หน้า) ที่ท้ายหน้าของทุกหน้าจะมีกล่องลายเซ็นของผู้มอบ (`ผู้มอบ... (${supervisorName}) ${supervisorPosition}`) และผู้รับมอบ (`ผู้รับมอบ... (${employeeName}) ผู้รับจ้าง`) ครบทุกหน้าอย่างถูกต้องตามระเบียบ
+      - **หน้าสุดท้าย (Final Page):** มีแถว "สรุปปริมาณงานตลอดงวด" แสดงผลรวมปริมาณงานมอบหมายและผลการปฏิบัติงาน ก่อนเข้าสู่ช่องเซ็นชื่อท้ายเอกสาร
+      - **ไฟล์ Excel (.xlsx):** กำหนด `printTitlesRow: '1:9'` สำหรับหัวเรื่องและหัวตาราง และแทรกคำสั่ง `<brk>` ผ่าน `row.addPageBreak()` ที่แถวสุดท้ายของช่องเซ็นชื่อในแต่ละหน้า ทำให้เมื่อเปิดดูหรือสั่งพิมพ์ใน Microsoft Excel หน้าจะถูกตัดตรงตามระยะและมีช่องเซ็นชื่อทุกหน้าอย่างสมบูรณ์แบบ
+      - **ระบบพรีวิวและพิมพ์ตาราง (HTML Multi-Page Print Preview):** จัดวางเป็นแผ่นกระดาษ A4 แต่ละหน้าอย่างสวยงาม มีตัวบ่งชี้ "หน้า X จาก Y หน้า" และมีช่องเซ็นชื่อติดอยู่ที่ด้านล่างของทุกแผ่นกระดาษ
+      - **แก้ไขระบบ Native Save & Print บน macOS Desktop App:** ปรับปรุง `macos-app/main.m` ให้ใช้ `NSJSONSerialization` สำหรับ callback ป้องกัน SyntaxError และเพิ่ม hidden webview เข้า window hierarchy เพื่อให้เปิด print dialog และ Save as PDF ได้อย่างสมบูรณ์แบบ 100%
+      - คอมไพล์ Universal 2 macOS Standalone App (`.app` + `.zip`), อัปเดตแพ็กเกจ Windows และรีสตาร์ทแอปตัวใหม่ล่าสุดเรียบร้อยแล้ว
+    - แก้ไขปัญหาเส้นประสีน้ำเงินแนวตั้งผ่าคอลัมน์หลุดไปหน้า 3 และหน้า 4 ใน Excel (Fix Column Overflow & Vertical Page Break Splitting):
+      - ตรวจพบจากภาพถ่ายของผู้ใช้: คอลัมน์ E (หมายเหตุ/อ้างอิง) หลุดไปอยู่หน้า 3 และหน้า 4 ทางด้านขวา เนื่องจากความกว้างคอลัมน์รวมเดิมเกินขนาดพิมพ์ได้ของกระดาษ A4 แนวตั้ง
+      - แก้ไข: ปรับลดความกว้างคอลัมน์ A ถึง E รวมเหลือ 101.5 (A=10.5, B=52, C=8.5, D=8.5, E=22), ปรับระยะขอบซ้าย-ขวาเหลือ 0.25 นิ้ว
+      - บังคับความกว้าง 1 หน้าด้วย `fitToPage: true, fitToWidth: 1, fitToHeight: 0` ใน ExcelJS ตัดเส้นประแนวตั้งทิ้ง 100% ทำให้มีเพียง "หน้า 1" และ "หน้า 2" ในแนวตั้งเท่านั้น
+      - ปรับ format วันที่เป็น `[$-D87041E]d\ mmm\ yy;@` ตามไฟล์ต้นฉบับจริง แสดงผลเลขไทย `๑-พ.ย.-๖๙` อย่างสวยงามคมชัด
+      - คอมไพล์ระบบและรีสตาร์ทแอปพลิเคชันเรียบร้อยสมบูรณ์
+    - ปรับแต่งความสวยงามและความเหมือนตรงตามต้นฉบับจริง (test.xlsx) ทั้งจุดทั้งเส้น 100% (Pixel-Perfect Borders & Layout Alignment):
+      - เส้นคั่นรายการในวันเดียวกันเป็นเส้นประบางเฉียบ (hairline / `hair` border) ตามต้นฉบับจริง
+      - เส้นคั่นระหว่างวันเป็นเส้นทึบสีดำ (thin border) เพื่อปิดวันอย่างชัดเจน
+      - ส่วนลงนามท้ายหน้าจัดวางแบบ 2 ฝั่ง ซ้าย (ผู้มอบ) และ ขวา (ผู้รับมอบ) ขนานกันสมดุล
+      - หน้าถัดไปแทรกหัวตาราง (วัน/เดือน/ปี | รายละเอียดของงาน | ปริมาณงาน | หมายเหตุ) ซ้ำลงในเนื้อชีตก่อนเริ่มข้อมูลวันถัดไป
+      - วันที่ใช้ฟอร์แมต `[$-D87041E]d\ mmm\ yy;@` แสดงเป็นเลขไทยเว้นวรรค เช่น `๑ ต.ค. ๖๙` โดยไม่มีขีดกลาง
+      - คอมไพล์ Universal 2 macOS Standalone App, อัปเดตแพ็กเกจ Windows และรีสตาร์ทแอปตัวใหม่ล่าสุดเรียบร้อยแล้ว
+    - แก้ไขปัญหาข้อความตัดตก/จมทับเส้น (Auto-Fit Dynamic Row Height) และตัดวันที่ไม่มีข้อมูลออก 100%:
+      - สาเหตุ: ความสูงแถวเดิมถูกฟิกซ์ที่ 18.75pt ทำให้ข้อความหลายบรรทัดถูกตัดและจมทับเส้นขอบล่างจนอ่านไม่ออก และมีแถวว่างของวันที่ไม่ได้บันทึกงานแสดงขึ้นมา
+      - แก้ไข: คำนวณความสูงแถวอัตโนมัติตามความยาวข้อความจริง (1 บรรทัด 24pt, 2 บรรทัด 42pt, 3 บรรทัด 60pt, 4 บรรทัด 78pt) พร้อม vertical center alignment ทำให้ข้อความภาษาไทยแสดงผลครบถ้วน ตัวหนังสือไม่จมและไม่ทับเส้นเด็ดขาด
+      - ตัดวันที่ไม่ได้บันทึกข้อมูลออกจากรายงาน 100% แสดงเฉพาะวันที่มีงานจริงเท่านั้น ทั้งใน Excel และ Preview/HTML Print
+      - คอมไพล์ Universal 2 macOS Standalone App และรีสตาร์ทแอปพลิเคชันเรียบร้อยสมบูรณ์
+    - สร้างไฟล์ Windows Executable แบบคลิกเดียวเปิดเลยไม่ต้องติดตั้ง (Single-File Portable EXE):
+      - บิลด์ NSIS สร้างไฟล์ `บันทึกการทำงานของเจ้าหน้าที่.exe` (ขนาด 563 KB) แบบ Portable Zero-install แค่ดับเบิลคลิกไฟล์เดียวเปิดหน้าต่างระบบทำงานได้ทันที 100% ไม่ต้องติดตั้ง และไม่ต้องมีสิทธิ์ Admin
+      - พร้อมสร้างไฟล์ `ติดตั้งบันทึกการทำงาน (Setup).exe` (581 KB) สำหรับกรณีต้องการตัวติดตั้งมาตรฐานสร้างทางลัดบน Desktop
+    - แก้ไขข้อผิดพลาด Windows Script Host Error 80070002 บน Windows:
+      - สาเหตุ: สคริปต์ภายในใช้ชื่อไฟล์ภาษาไทย ทำให้เกิดปัญหา Codepage/Encoding ใน VBScript
+      - แก้ไข: เปลี่ยนชื่อไฟล์สคริปต์และตัวเรียกภายในเป็น ASCII ภาษาอังกฤษล้วน (`launch.bat`, `launch.vbs`) คอมไพล์ .exe ใหม่เรียบร้อยแล้ว
+    - ยกระดับ UX/UI แบบรอบด้านสำหรับงานหน้าห้องผู้บริหาร (5 มิติ):
+      - 1. เพิ่มปุ่ม Duplicate คัดลอกงานไปวันถัดไปใน 1 คลิก ทั้งใน CalendarView และ ListView
+      - 2. จัดกลุ่ม Presets งานหน้าห้อง 4 ด้านหลัก (สารบรรณ/แฟ้มเสนอเซ็น, นัดหมาย/การประชุม, ต้อนรับ/ห้องรับรอง, ประสานงาน/ข้อสั่งการ)
+      - 3. ปฏิทินแสดง Badge จำนวนเรื่องบนช่องวัน และรองรับ Double-Click เปิดบันทึกงานทันที
+      - 4. หน้ารายงานเพิ่มสวิตช์ Toggle: "เฉพาะวันที่มีงาน" vs "ครบทุกวันในเดือน (1-31)" พร้อมปุ่มลัด Ctrl+P / Cmd+P
+      - 5. ทำความสะอาดหน้าตั้งค่า ถอดแท็บที่ไม่ใช้ออก พร้อมระบบ 1-Click Backup & Restore ข้อมูล JSON
+      - คอมไพล์ Universal 2 macOS App และ Windows Portable Single-File EXE ตัวล่าสุดเรียบร้อย
+    - การจัดการปัญหาการแจ้งเตือนความปลอดภัย (Windows SmartScreen / Mac Gatekeeper):
+      - ฝัง Version Information Metadata ครบถ้วนลงใน .exe
+      - เพิ่มสคริปต์ `ปลดล็อกและเปิดโปรแกรม.bat` (Unblock-File) ใน Windows Package
+      - แนะนำวิธีกด "More info" -> "Run anyway" บน SmartScreen
+    - 2026-11-30 — แก้ไข Critical Bugs และปรับเสถียรภาพระบบ (โครงการ `บันทึกการทำงานของเจ้าหน้าที่`):
+      - แก้ `workStore.saveWorkLog` (เซฟ `assignedQty`/`completedQty`/`remark` + return true), อุดช่องโหว่ PIN ใน `login`, แก้ยอดรวม Excel เฉพาะเดือน, แก้พรีวิวโหมด 31 วัน, แก้ปุ่มดึงงานล่าสุด, แก้วันที่ UTC+7 ทุกจุด, เคารพค่า `0`/ข้อความ, Escape HTML ตอนพิมพ์, และแบ่งหน้า Excel ตามความสูงจริง (pt)
+      - เชื่อม Auto-Sync ฐานข้อมูลลงไฟล์ดิสก์จริงทั้ง macOS (`StaffWorkTracker/staff_work_database.json`) และ Windows (`/__db__` + `active_port.txt`), เพิ่มวันหยุดทางศาสนา/ชดเชย 2568–2570, ถอดชื่อบุคคล Hardcode และไฟล์ตกค้าง 811 KB ออกทั้งหมด
+      - ทดสอบอัตโนมัติผ่านทุกเคส และคอมไพล์ macOS Universal 2 App (0 warnings) + Windows Portable/Setup EXE ใหม่เรียบร้อย
+    - 2026-12-01 — ตรวจวิเคราะห์ระบบ OT-Tracker เชิงลึก (Full System Audit):
+      - พบบั๊กสำคัญในระบบคำนวณ/กระทบยอด:
+        1. `otStore.saveLog()` ลืมใส่ค่า `hours` ที่ clamp แล้วลงใน `item` (เสี่ยงเก็บค่าเกินเพดานหรือเป็น string)
+        2. `otStore.discrepancies` เมื่อ `expectedHours === 0` (สแกนออกไม่มีสิทธิ์เบิก OT) กลับแจ้งสีเขียวว่า `"ข้อมูลตรงกันสมบูรณ์"`
+        3. ~~`calculateCivilServiceOtHours` vs `getCivilServiceReportTimes`~~ — **ผู้ใช้ยืนยันแล้วว่าพฤติกรรมปัจจุบันถูกต้องตรงตามการใช้งานจริงแล้ว ให้คงสูตรเดิมไว้ห้ามเปลี่ยนแปลง**
+        4. `otStore.importPdf()` เปลี่ยน `currentYear`/`currentMonth` แต่ไม่โหลด `dailyLogs`/`customHolidays` ของเดือนใหม่ ทำให้เทียบข้ามเดือนผิดพลาด
+        5. `pdfParser.js` วนทับ `month` ทุกบรรทัด และ regex เวลาอาจดูดค่าชั่วโมงทำงาน (`08:35 ชม.`) มาเป็นเวลาสแกนออกหากลืมสแกนออก
+        6. `db.js` ฟังก์ชัน `restoreBackupData` เขียนทับ `updatedAt: nowIso` ทุกรายการระหว่าง Google Drive Sync ทำให้ Conflict Resolution ข้ามเครื่องเพี้ยน + `clearDatabase()` ไม่ล้าง `customHolidays` ใน state
+      - พบจุดเสี่ยงแพ็กเกจ: `OT_Tracker_Windows.zip` ล้าสมัยกว่าตัว Setup/macOS, `windows-app/server.ps1` ยังไม่มี `/__db__` และสุ่มพอร์ตทำให้ localStorage หาย, `printEngine.js` ยังไม่ escape HTML, มีโค้ด/dependency SQLite (`sql.js`, `@tauri-apps/plugin-sql`) และไฟล์ขยะ/PDF ส่วนตัวค้างใน root
+    - 2026-12-01 — แก้ไขบั๊กทั้งหมด อัปเกรด Desktop App และบิลด์ใหม่ทุกแพลตฟอร์ม (OT-Tracker):
+      - **Store, กระทบยอด และ PDF Parser:**
+        - `src/stores/otStore.js`: ใส่ค่า `hours` ที่ clamp แล้ว (วันธรรมดา ≤ 4 ชม., วันหยุด ≤ 7 ชม.) ลงใน `saveLog()`, แปลง `Number(log.hours) || 0` ใน `summary`, แก้ `discrepancies` ให้แจ้ง `hours_mismatch` (ระดับ `danger`) เมื่อสแกนจริงได้ 0 ชม. แต่บันทึกขอเบิก, ตรวจ `type_conflict` ครบทั้งสองทิศทาง (เคารพ `customHolidays`) และนับรวมใน `unresolvedCount`, แก้ `importPdf()` ให้โหลด `dailyLogs`/`attendanceScans`/`customHolidays` ของเดือนใหม่และบันทึก `ot_last_year`/`ot_last_month`, ล้าง `customHolidays` ใน `clearDatabase()`, และเปลี่ยน `alignToLatestMonthWithData()` เป็นการเรียงแบบตัวเลข
+        - `src/components/ReconciliationModal.vue`: จำกัดเพดานชั่วโมง (4/7 ชม.) ใน `syncSingleDay()` และ `addUnloggedScan()` และตั้ง `isClaimed: false` อัตโนมัติเมื่อชั่วโมงสแกนเป็น 0
+        - `src/services/pdfParser.js`: ล็อกการอ่านเดือน/ปีและชื่อพนักงานเฉพาะส่วนหัวรายงาน (ไม่ถูกเขียนทับจากบรรทัดท้ายหน้า) และตัดคอลัมน์ชั่วโมงทำงาน (`XX:XX ชม.`) ก่อนสกัดเวลาเข้า-ออกงาน
+        - คง `src/services/thaiHolidays.js` ไว้เหมือนเดิม 100% ตามที่ผู้ใช้ยืนยัน
+      - **ถอด SQLite และแก้ Google Drive Sync:**
+        - ถอด `@tauri-apps/plugin-sql` และ `sql.js` ออกจาก `package.json` และ `src/services/db.js` ทั้งหมด (เปลี่ยนเป็น LocalStorage + Native Disk File Persistence 100% ตามกฎไม่ใช้ SQLite)
+        - `src/services/db.js`: เพิ่ม `GET/POST /__db__` สำหรับ Windows, เพิ่มตัวป้องกัน stale disk payload ด้วย `ot_tracker_last_local_save`, เพิ่มออปชัน `{ preserveTimestamps = false }` ใน `restoreBackupData()` และคง metadata (`dayType`, `otHours`, `otStartTime`, `otEndTime`) ของ `attendanceScans`
+        - `src/services/googleDriveSync.js`: เรียก `restoreBackupData(merged, { preserveTimestamps: true })` เพื่อคง timestamp และ tombstone จริงในการซิงค์ข้ามเครื่อง
+      - **Print Engine และ Export Service:**
+        - `src/services/printEngine.js`: เพิ่ม `escapeHtml()` ป้องกัน XSS/HTML แตกในทุกฟิลด์ที่ผู้ใช้กรอกทั้ง Excel และ Word Print HTML
+        - `src/services/exportService.js`: แปลง `Number(log.hours) || 0` ใน `exportToExcel()` และใช้วันที่ตามเวลาเครื่องท้องถิ่นในชื่อไฟล์สำรอง `OT_Tracker_Backup_YYYY-MM-DD.json`
+      - **อัปเกรด Desktop App macOS & Windows:**
+        - `macos-app/main.m`: แก้ `nativePrint` (offscreen view hierarchy + `NSPrintingPaginationModeFit/Automatic` คอมไพล์ 0 warnings), ใช้ `NSJSONSerialization` ส่ง callback JS, ถอดรหัส DB ด้วย `TextDecoder('utf-8')`, ป้องกัน path traversal, และคง `nativeGoogleAuth` พอร์ต `42815` ครบถ้วน
+        - `windows-app/server.ps1` & `OT-Tracker.bat`: เพิ่ม Atomic Disk Persistence (`GET/POST /__db__` -> `%LOCALAPPDATA%\OT_Tracker\ot_database.json`), เพิ่ม `-PortFile` handoff (`active_port.txt`) พร้อมคงพอร์ตหลัก `53123` ให้ตรง Google OAuth Origin
+        - `windows-app/portable.nsi`, `installer.nsi`, `ปลดล็อกและเปิดโปรแกรม.bat`, `build-installer.sh`: เพิ่ม Version Information Metadata (ไทย/อังกฤษ) ลดการเตือน SmartScreen, สร้างตัวพกพา `OT_Tracker.exe` (827 KB), อัปเดต `OT_Tracker_Setup.exe` (ลดจาก 2.2 MB เหลือ 855 KB), และสร้าง `OT_Tracker_Windows.zip` ใหม่สะอาดไม่มีไฟล์ `.pkg`/`.DS_Store`/JS เก่าค้าง
+      - **การทดสอบและผลลัพธ์การบิลด์:**
+        - รันชุดทดสอบอัตโนมัติผ่านครบทั้ง 9 กลุ่ม (Store clamping, Discrepancy detection, Numeric month sort, Clear DB, Sync timestamps & stale guard, Real `HR_RP_003_TimeToWork.pdf` parsing & cross-month reload, Print XSS escaping, Excel OpenXML export + local-date backup, และ Regression check `thaiHolidays.js`)
+        - บิลด์และซิงค์ทุกแพลตฟอร์มสำเร็จ: `OT Tracker.app` (Universal 2 `x86_64` + `arm64`, 0 warnings), `OT_Tracker_Setup.pkg` (1.3 MB), `OT_Tracker_macOS.zip` (2.5 MB), `OT_Tracker.exe` (827 KB), `OT_Tracker_Setup.exe` (855 KB), `OT_Tracker_Windows.zip` (2.5 MB), ซิงค์ลง `public/` และ `android-app/app/src/main/assets` ครบถ้วน
+    - 2026-12-01 — แก้ปัญหา `คำนวณ OT ได้:  ชม.` ว่างเปล่าและแจ้งเตือนแดงผิดพลาดในหน้าต่างกระทบยอด (Self-Healing `attendanceScans`):
+      - สาเหตุ: ข้อมูล `attendanceScans` เดิมที่เคยถูกซิงค์หรือคืนค่าโดยเวอร์ชันก่อนหน้าถูกตัดฟิลด์ `otHours` และ `dayType` ทิ้ง ทำให้ `scan.otHours` เป็น `undefined` ส่งผลให้หน้ากระทบยอดคำนวณสิทธิ์เป็น `0 ชม.` และแจ้งแดงแม้เวลาตัดเศษนาทีจะตรงอยู่แล้ว (เช่น ออก 17:57/17:32/17:55 = 1 ชม., 19:32 = 3 ชม.)
+      - แก้ไข:
+        - `src/services/db.js`: เพิ่ม `normalizeAttendanceScan()` คำนวณซ่อม `dayType`, `otHours`, `otStartTime`, `otEndTime` อัตโนมัติจาก `scanIn`/`scanOut` ด้วย `calculateCivilServiceOtHours` (คงกฎตัดเศษนาทีเดิม 100%) ทุกครั้งที่อ่าน/บันทึก/คืนค่า/โหลดจากดิสก์ (`getAttendanceScans`, `getAllAttendanceScans`, `saveAttendanceScans`, `restoreBackupData`, `applyNativePayload`)
+        - `src/stores/otStore.js`: เพิ่ม `resolveScanExpectation()` ใน `discrepancies` และ `autoResolveAll()` ให้คำนวณและส่งค่า `expectedHours` (พร้อมเคารพ `customHolidays`) ไปยัง UI ทุกแถว
+        - `src/components/ReconciliationModal.vue`: แสดง `expectedHours ?? scan.otHours ?? 0` ไม่ให้แสดงช่องว่างอีกต่อไป และเพิ่มการแสดงผล + ปุ่มแก้ไขสำหรับ `type_conflict`
+        - `src/services/googleDriveSync.js`: เติมฟิลด์ `otHours`/`dayType` ที่ขาดหายขณะ merge `attendanceScans`
+      - ทดสอบอัตโนมัติผ่านครบ 10/10 ชุด (รวมจำลองข้อมูลเดือนพฤศจิกายน 2569 ตามหน้าจอจริง), บิลด์ใหม่ครบทุกแพลตฟอร์ม และรีสตาร์ท `OT Tracker.app` เรียบร้อย
+    - 2026-12-01 — แก้ปัญหาวันที่ถูกปิดสถานะขอเบิก (`isClaimed: false`) หายจากรายงาน Excel/Word โดยไม่แสดงเตือนบนปฏิทิน:
+      - สาเหตุ: วันที่ 2 และ 11 พ.ย. 2569 เคยถูกปรับเป็น `0 ชม.` (`isClaimed: false`) จากหน้ากระทบยอดรอบก่อน ต่อมาเมื่อแก้ชั่วโมงกลับเป็น `1 ชม.` ช่อง `isClaimed` ยังค้าง `false` อยู่ และหน้าปฏิทินไม่ได้แสดงป้ายเตือน `"ไม่เบิกเงิน"` ทำให้ดูเหมือนขอเบิกแล้วแต่หายจาก Excel/Word
+      - แก้ไข:
+        - `src/components/CalendarView.vue`: แสดงป้าย `"ไม่เบิกเงิน"` ชัดเจนทั้งในมุมมองปฏิทิน (Grid) และมุมมองรายการ (List) เมื่อ `!item.log.isClaimed`
+        - `src/components/DailyLogModal.vue`: เปิด `form.isClaimed = true` อัตโนมัติเมื่อผู้ใช้เพิ่มชั่วโมงจาก `0` เป็น `> 0` หรือกดปุ่มชั่วโมงด่วน
+        - ซ่อม `isClaimed: true` ให้วันที่ 2 และ 11 พ.ย. 2569 ในฐานข้อมูล `ot_database.json` พร้อมอัปเดต `updatedAt`/`lastSaved`
+      - บิลด์ใหม่ครบทุกแพลตฟอร์มและเปิด `OT Tracker.app` ใหม่เรียบร้อย
+    - 2026-12-01 — ยกระดับ UX/UI ครบทั้ง 6 ส่วน (OT-Tracker):
+      - `src/components/ReconciliationModal.vue`: เพิ่ม Empty State พร้อมปุ่มนำเข้า PDF ทันทีเมื่อยังไม่มีสแกน, จัดเรียงรายการที่ต้องแก้ไขขึ้นบนสุด + ปุ่มกรอง "เฉพาะที่ต้องแก้", แสดงแบนเนอร์สีเขียวพร้อมปุ่มลัดเปิดหน้าส่งออกเอกสารเมื่อข้อมูลตรง 100%, และรองรับ `Esc` + คลิกพื้นหลังปิดหน้าต่าง
+      - `src/components/DailyLogModal.vue`: เพิ่มปุ่ม `< | >` เลื่อนวันบนหัวหน้าต่าง, ปุ่ม "ดึงงานล่าสุด (วันที่ X)" 1 คลิก, ซ่อนปุ่มใช้เวลาสแกนเมื่อชั่วโมงสแกนเป็น 0 (แสดงป้ายแทน), และรองรับคลิกพื้นหลังปิดหน้าต่าง
+      - `src/stores/otStore.js` & `src/components/Navbar.vue`: เพิ่ม `yearMonthCounts` แสดงตัวเลข badge จำนวนวันที่มีบันทึก OT บนแถบ 12 เดือน (`ม.ค.–ธ.ค.`)
+      - `src/components/CalendarView.vue` & `src/App.vue`: ส่ง `hasOpenModal` ป้องกันคีย์บอร์ดปฏิทินแย่งปุ่มตอนเปิด Modal, แก้ KPI Card 2 ให้ดึงอัตราค่าตอบแทนจาก Settings จริง, ปรับตัวกรอง "รอตรวจสแกน" ให้นับครบทั้ง `hours_mismatch`/`type_conflict`/`unlogged_scan`/`missing_scan`, และแสดงจุดสีส้มสำหรับ `type_conflict`
+      - `src/components/PrintPreviewModal.vue`: เพิ่มแถบเตือนก่อนส่งเบิกถ้ายังกระทบยอดไม่ครบพร้อมปุ่มลัดกลับไปตรวจ, เปิด Zoom Controls ตั้งแต่จอขนาดกลางพร้อมปุ่ม "พอดีจอ", และรองรับ `Esc` + `Cmd/Ctrl + P` สั่งพิมพ์ทันที
+      - `src/components/LoginView.vue`, `SettingsModal.vue`, `UploadPdfModal.vue`: ปลดล็อก PIN อัตโนมัติเมื่อกรอกครบหลักและซ่อนคำใบ้ `1234` เมื่อเปลี่ยนรหัสแล้ว, เพิ่มการ์ดดาวน์โหลด `OT_Tracker.exe` (พกพา) และ `OT_Tracker_Windows.zip` ในหน้าตั้งค่า, และรองรับ `Esc` + คลิกพื้นหลังปิดทุก Modal
+      - ทดสอบอัตโนมัติผ่านครบ 11/11 ชุด, บิลด์ใหม่ครบทุกแพลตฟอร์ม (0 warnings) และรีสตาร์ท `OT Tracker.app` เรียบร้อย
+    - 2026-12-01 — เพิ่มระบบ "1 วันทำหลายงาน" (Multi-Task per Day) และยกระดับ UX/UI รอบที่ 2:
+      - **ระบบ 1 วันทำหลายงาน (Backward-Compatible 100%):**
+        - `src/services/exportService.js`, `src/services/printEngine.js`, `src/services/db.js`: เพิ่ม `parseTaskItems()` และ `serializeTaskItems()` (รองรับทั้ง `tasks` array และ `taskDesc` หลายบรรทัด พร้อมตัดเครื่องหมายขีดซ้ำอัตโนมัติ); ปรับ `exportToWord()` (`.docx`) และ `generateWordHtml()` ให้แตกแต่ละงานในวันเดียวกันเป็นย่อหน้าแยกพร้อม `- ` และเยื้องซ้ายตรงแนวเป๊ะทุกบรรทัด
+        - `src/components/DailyLogModal.vue`: ออกแบบช่องรายละเอียดงานใหม่เป็นรายการข้อ 1, 2, 3… พร้อมปุ่ม `+ เพิ่มรายการงาน`, กด `Enter` เพื่อขึ้นข้อใหม่ทันที, ปุ่ม Preset แบบ Smart Tag (`+` เพิ่มต่อท้ายไม่ทับงานเดิม / `✓` กดซ้ำเอาออก), ปุ่ม `ดึงงานล่าสุด` ดึงมาครบทุกข้อ, กระชับแถบเวลารายงาน+ยอดเงินให้อยู่ในแถบเดียว, และเปลี่ยนปุ่มลบเป็นยืนยัน 2 จังหวะแบบ Inline
+      - **ปฏิทิน โหมดรายการ การค้นหา และศูนย์ส่งออกเอกสาร:**
+        - `src/components/CalendarView.vue`: แสดงงานแรก + ป้าย `+อีก N งาน` (พร้อม tooltip ครบทุกข้อ) บนปฏิทิน, แสดงครบทุกข้อแบบ `- ...` ในโหมดรายการ, เพิ่มช่องค้นหางานในเดือน และเพิ่มปุ่มสลับ `เฉพาะวันที่มีงาน` / `แสดงครบทุกวัน` ในโหมดรายการ
+        - `src/components/PrintPreviewModal.vue` & `src/App.vue`: แสดงหลายงานต่อวันใน Word Preview ตรงตามไฟล์ `.docx`, เพิ่มปุ่ม `ครบชุด (Excel+Word)` ดาวน์โหลดทั้ง 2 ไฟล์ในคลิกเดียว, ปรับ Auto-Fit Zoom อัตโนมัติบนจอแคบ, และเพิ่มแถบเตือนเมื่อข้อมูลส่วนตัวไม่ครบพร้อมปุ่มลัดไปตั้งค่า
+        - `src/components/Navbar.vue`: เพิ่มป้ายเวลาซิงค์ Google Drive ล่าสุดแบบย่อข้างไอคอนเมฆ
+        - `src/components/LoginView.vue`: แก้คีย์อ่าน PIN เป็น `store.settings.pin || store.settings.pinCode || '1234'` ให้ตรงกับระบบจริง
+        - `src/components/SettingsModal.vue`: เปลี่ยน `window.confirm()` ทั้ง 3 จุดเป็นปุ่มยืนยัน 2 จังหวะแบบ Inline Confirm และลบไฟล์ `src/components/ExportModal.vue` ที่ไม่ได้ใช้งานแล้ว
+      - ทดสอบอัตโนมัติผ่านครบ 12/12 ชุด (รวมแตกตรวจ XML ในไฟล์ `.docx` จริง), บิลด์ใหม่ครบทุกแพลตฟอร์ม (0 warnings) และรีสตาร์ท `OT Tracker.app` เรียบร้อย
 
 
 
