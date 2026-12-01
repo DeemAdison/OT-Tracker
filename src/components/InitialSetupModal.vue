@@ -139,7 +139,34 @@ async function handleSave() {
 
 <template>
   <div v-if="show" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-    <div class="bg-white dark:bg-slate-900 rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden transform transition-all flex flex-col max-h-[90vh] text-slate-800 dark:text-slate-100">
+    <div class="relative bg-white dark:bg-slate-900 rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden transform transition-all flex flex-col max-h-[90vh] text-slate-800 dark:text-slate-100">
+
+      <!-- Live Loading Overlay while connecting & restoring from Google Drive -->
+      <div
+        v-if="isSyncingGoogle"
+        class="absolute inset-0 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm flex flex-col items-center justify-center p-8 text-center space-y-4"
+      >
+        <div class="relative">
+          <div class="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center shadow-sm">
+            <Cloud class="w-8 h-8 text-emerald-600 dark:text-emerald-400" />
+          </div>
+          <Loader2 class="w-6 h-6 text-primary animate-spin absolute -bottom-1.5 -right-1.5 bg-white dark:bg-slate-900 rounded-full p-0.5 shadow" />
+        </div>
+        <div class="space-y-1.5 max-w-sm">
+          <h3 class="text-base font-bold text-slate-800 dark:text-white">
+            กำลังโหลดข้อมูลจาก Google Drive
+          </h3>
+          <p class="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            {{ store.cloudSync.syncStage || 'กำลังเชื่อมต่อและดึงข้อมูลของคุณ กรุณารอสักครู่...' }}
+          </p>
+        </div>
+        <div class="w-56 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+          <div class="h-full w-1/2 bg-primary rounded-full animate-pulse"></div>
+        </div>
+        <p class="text-[11px] text-slate-400 dark:text-slate-500">
+          ระบบจะพาเข้าสู่หน้าปฏิทินโดยอัตโนมัติเมื่อโหลดเสร็จ
+        </p>
+      </div>
       
       <!-- Header Banner -->
       <div class="px-8 pt-8 pb-6 bg-gradient-to-r from-red-50 via-white to-red-50 dark:from-red-950/30 dark:via-slate-900 dark:to-red-950/30 border-b border-slate-200 dark:border-slate-800 text-center relative">

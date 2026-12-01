@@ -1023,11 +1023,22 @@ export function mergeDatasets(local, cloud) {
  * 4. Downloads & merges if exists, or uploads fresh if none
  * 5. Saves merged data to local DB and Google Drive
  */
-export async function syncWithGoogleDrive({ allowPrompt = false, forceUpload = false } = {}) {
+export async function syncWithGoogleDrive({ allowPrompt = false, forceUpload = false, onProgress = null } = {}) {
+  const report = (msg) => {
+    if (typeof onProgress === 'function') {
+      try { onProgress(msg); } catch (e) {}
+    }
+  };
+
+  report('กำลังตรวจสอบสิทธิ์ Google Drive...');
   const token = await getValidAccessToken({ allowPrompt });
   const localBackup = await createBackupData();
+  const isLocalFresh = (localBackup.dailyLogs?.length || 0) === 0
+    && (localBackup.attendanceScans?.length || 0) === 0
+    && !localBackup.settings?.employeeName;
 
   // Find existing file on Google Drive
+  report('กำลังค้นหาข้อมูลสำรองใน Google Drive...');
   let existingFile = await findSyncFile(token);
 
   // If no file found via quick check, but local has 0 records:
@@ -1047,6 +1058,7 @@ export async function syncWithGoogleDrive({ allowPrompt = false, forceUpload = f
 
   if (!existingFile) {
     // Initial Upload: No remote file yet -> upload local dataset
+    report('กำลังสร้างไฟล์ซิงค์เริ่มต้นบน Google Drive...');
     const created = await createSyncFile(token, localBackup);
     const nowIso = new Date().toISOString();
     localStorage.setItem(KEY_LAST_SYNC, nowIso);
@@ -1061,7 +1073,9 @@ export async function syncWithGoogleDrive({ allowPrompt = false, forceUpload = f
   }
 
   // Remote file exists -> Download and Merge
+  report('กำลังดาวน์โหลดข้อมูลบันทึก OT จาก Google Drive...');
   const cloudBackup = await downloadSyncFile(token, existingFile.id);
+  report('กำลังรวมและบันทึกข้อมูลลงเครื่อง...');
   const { merged, hasChanges } = mergeDatasets(localBackup, cloudBackup);
 
   // Safety Verification before overwrite:
@@ -1076,8 +1090,12 @@ export async function syncWithGoogleDrive({ allowPrompt = false, forceUpload = f
   // Apply merged state to local storage (preserve original updatedAt timestamps so cross-device merge stays accurate!)
   await restoreBackupData(merged, { preserveTimestamps: true });
 
-  // Upload merged state back to Google Drive
-  await updateSyncFile(token, existingFile.id, merged);
+  // Fast path: if this is a brand-new empty device pulling existing cloud data, skip redundant round-trip upload!
+  const shouldUploadBack = forceUpload || !isLocalFresh;
+  if (shouldUploadBack) {
+    report('กำลังอัปเดตข้อมูลล่าสุดขึ้น Google Drive...');
+    await updateSyncFile(token, existingFile.id, merged);
+  }
 
   const nowIso = new Date().toISOString();
   localStorage.setItem(KEY_LAST_SYNC, nowIso);

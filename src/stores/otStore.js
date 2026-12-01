@@ -109,6 +109,8 @@ export const useOtStore = defineStore('ot', {
         isConnected: false,
         user: null,
         isSyncing: false,
+        syncStage: '',
+        showLoadingOverlay: false,
         isTokenExpired: false,
         lastSyncTime: null,
         error: null,
@@ -413,6 +415,10 @@ export const useOtStore = defineStore('ot', {
 
         // Complete Google OAuth Full-Page Redirect Flow if returning from browser login
         try {
+          if (typeof window !== 'undefined' && window.location?.hash?.includes('access_token=')) {
+            this.cloudSync.showLoadingOverlay = true;
+            this.cloudSync.syncStage = 'กำลังยืนยันบัญชี Google และโหลดข้อมูลจาก Drive...';
+          }
           const oauthResult = await consumeOAuthRedirectHash();
           if (oauthResult && oauthResult.profile) {
             this.cloudSync.isConnected = true;
@@ -430,6 +436,9 @@ export const useOtStore = defineStore('ot', {
         } catch (oauthErr) {
           console.warn('OAuth redirect callback error:', oauthErr);
           this.cloudSync.error = oauthErr.message || 'เข้าสู่ระบบด้วย Google ไม่สำเร็จ';
+        } finally {
+          this.cloudSync.showLoadingOverlay = false;
+          this.cloudSync.syncStage = '';
         }
 
         await this.loadCurrentMonthData();
@@ -941,11 +950,14 @@ export const useOtStore = defineStore('ot', {
 
     async loginGoogle() {
       this.cloudSync.isSyncing = true;
+      this.cloudSync.showLoadingOverlay = true;
+      this.cloudSync.syncStage = 'กำลังรอการยืนยันตัวตนจากบัญชี Google...';
       this.cloudSync.error = null;
       try {
         const { profile } = await loginGoogleDrive({ promptConsent: true });
         this.cloudSync.isConnected = true;
         this.cloudSync.user = profile;
+        this.cloudSync.syncStage = 'ยืนยันตัวตนสำเร็จ! กำลังโหลดข้อมูลจาก Google Drive...';
         // Immediate bidirectional sync on login (bypass self-lock held by loginGoogle)
         const syncResult = await this.syncGoogleDrive(true, { bypassLock: true });
         return { success: true, profile, syncResult };
@@ -955,11 +967,15 @@ export const useOtStore = defineStore('ot', {
         throw err;
       } finally {
         this.cloudSync.isSyncing = false;
+        this.cloudSync.showLoadingOverlay = false;
+        this.cloudSync.syncStage = '';
       }
     },
 
     async saveManualToken(token) {
       this.cloudSync.isSyncing = true;
+      this.cloudSync.showLoadingOverlay = true;
+      this.cloudSync.syncStage = 'กำลังตรวจสอบ Token และโหลดข้อมูลจาก Google Drive...';
       this.cloudSync.error = null;
       try {
         const { profile } = await setManualAccessToken(token);
@@ -972,6 +988,8 @@ export const useOtStore = defineStore('ot', {
         throw err;
       } finally {
         this.cloudSync.isSyncing = false;
+        this.cloudSync.showLoadingOverlay = false;
+        this.cloudSync.syncStage = '';
       }
     },
 
@@ -1002,11 +1020,20 @@ export const useOtStore = defineStore('ot', {
       if (!this.cloudSync.isConnected && !allowPrompt) return;
 
       this.cloudSync.isSyncing = true;
+      if (!this.cloudSync.syncStage) {
+        this.cloudSync.syncStage = 'กำลังโหลดข้อมูลจาก Google Drive...';
+      }
       this.cloudSync.error = null;
       try {
-        const res = await syncWithGoogleDrive({ allowPrompt });
+        const res = await syncWithGoogleDrive({
+          allowPrompt,
+          onProgress: (msg) => {
+            this.cloudSync.syncStage = msg;
+          }
+        });
         this.cloudSync.lastSyncTime = res.lastSync;
         this.cloudSync.isTokenExpired = false;
+        this.cloudSync.syncStage = 'กำลังเปิดข้อมูลในปฏิทิน...';
         // Refresh local store immediately so UI & InitialSetupModal react without manual page reload
         const loadedSettings = await getSettings();
         if (loadedSettings.employeeName && !loadedSettings.isConfigured) {
@@ -1033,6 +1060,7 @@ export const useOtStore = defineStore('ot', {
       } finally {
         if (!bypassLock) {
           this.cloudSync.isSyncing = false;
+          this.cloudSync.syncStage = '';
         }
       }
     },

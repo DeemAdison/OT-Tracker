@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
+import { Loader2, Cloud } from 'lucide-vue-next';
 import { useOtStore } from './stores/otStore';
 import LoginView from './components/LoginView.vue';
 import Navbar from './components/Navbar.vue';
@@ -139,6 +140,39 @@ onMounted(async () => {
       @close="showSettingsModal = false"
     />
 
+    <!-- Subtle Floating Sync Pill during background / manual sync on dashboard -->
+    <div
+      v-if="store.cloudSync.isSyncing && store.cloudSync.syncStage && !store.cloudSync.showLoadingOverlay && !(store.isAuthenticated && store.isFirstRun)"
+      class="fixed bottom-4 right-4 z-40 px-3.5 py-2 rounded-xl bg-slate-900/90 dark:bg-slate-800/95 text-white text-xs font-semibold shadow-lg border border-slate-700 flex items-center space-x-2"
+    >
+      <Loader2 class="w-3.5 h-3.5 animate-spin text-emerald-400 shrink-0" />
+      <span>{{ store.cloudSync.syncStage }}</span>
+    </div>
+
+  </div>
+
+  <!-- Global Google Drive Loading Overlay (covers both LoginView redirect return and Main Dashboard) -->
+  <div
+    v-if="store.cloudSync.showLoadingOverlay && !(store.isAuthenticated && store.isFirstRun)"
+    class="fixed inset-0 z-[70] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 font-thai"
+  >
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl px-7 py-6 max-w-sm w-full text-center space-y-3">
+      <div class="relative inline-flex items-center justify-center">
+        <div class="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center">
+          <Cloud class="w-7 h-7 text-emerald-600 dark:text-emerald-400" />
+        </div>
+        <Loader2 class="w-5 h-5 text-primary animate-spin absolute -bottom-1 -right-1 bg-white dark:bg-slate-900 rounded-full p-0.5 shadow" />
+      </div>
+      <div class="space-y-1">
+        <h4 class="text-sm font-bold text-slate-800 dark:text-white">กำลังโหลดข้อมูลจาก Google Drive</h4>
+        <p class="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+          {{ store.cloudSync.syncStage || 'กำลังซิงค์ข้อมูลของคุณ กรุณารอสักครู่...' }}
+        </p>
+      </div>
+      <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+        <div class="h-full w-2/3 bg-primary rounded-full animate-pulse"></div>
+      </div>
+    </div>
   </div>
 </template>
 
