@@ -110,14 +110,16 @@ export function waitForGis(timeoutMs = 12000) {
 
 /**
  * Build Redirect URI for browser full-page OAuth fallback (avoids popup blockers 100%)
+ * Normalizes trailing /index.html so PWA start_url and direct URL share the exact same URI.
  */
 function getBrowserRedirectUri() {
   if (typeof window === 'undefined' || !window.location) return '';
   const { origin, pathname } = window.location;
-  if (!pathname || pathname === '/' || pathname === '/index.html') {
+  const cleanPath = (pathname || '/').replace(/\/index\.html$/i, '/');
+  if (!cleanPath || cleanPath === '/') {
     return origin;
   }
-  return `${origin}${pathname}`;
+  return `${origin}${cleanPath.endsWith('/') ? cleanPath : `${cleanPath}/`}`;
 }
 
 function startBrowserRedirectOAuth({ prompt = '' } = {}) {
@@ -133,6 +135,31 @@ function startBrowserRedirectOAuth({ prompt = '' } = {}) {
   window.location.assign(authUrl);
 }
 
+const REQUIRED_DRIVE_SCOPE = 'drive.appdata';
+const MISSING_SCOPE_MSG = 'ยังไม่ได้ติ๊กอนุญาตสิทธิ์เข้าถึง Google Drive — กรุณากดเชื่อมต่อใหม่ แล้วติ๊กถูก ☑ ช่องอนุญาตเข้าถึง Google Drive ก่อนกด "ดำเนินการต่อ"';
+
+function hasRequiredDriveScope(scopeStr) {
+  if (!scopeStr) return true; // If server omits scope string, let Drive API validate
+  return String(scopeStr).includes(REQUIRED_DRIVE_SCOPE);
+}
+
+function formatDriveApiError(status, errText, prefix) {
+  const raw = String(errText || '');
+  if (status === 403 && (raw.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT') || raw.includes('insufficientPermissions') || raw.includes('insufficient authentication scopes'))) {
+    // Clear incomplete token so next click re-prompts consent screen cleanly
+    localStorage.removeItem(KEY_ACCESS_TOKEN);
+    localStorage.removeItem(KEY_TOKEN_EXPIRES_AT);
+    return MISSING_SCOPE_MSG;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    const shortMsg = parsed?.error?.message || raw;
+    return `${prefix} (${status}): ${shortMsg}`;
+  } catch {
+    return `${prefix} (${status}): ${raw}`;
+  }
+}
+
 /**
  * Consume #access_token=... returned from Google full-page OAuth Redirect Flow
  */
@@ -146,6 +173,7 @@ export async function consumeOAuthRedirectHash() {
   }
   const params = new URLSearchParams(hash);
   const token = params.get('access_token');
+  const grantedScope = params.get('scope') || '';
   const error = params.get('error');
   const expiresInSec = Number(params.get('expires_in')) || 3500;
 
@@ -159,6 +187,12 @@ export async function consumeOAuthRedirectHash() {
     throw new Error(params.get('error_description') || error);
   }
   if (!token) return null;
+
+  if (!hasRequiredDriveScope(grantedScope)) {
+    localStorage.removeItem(KEY_ACCESS_TOKEN);
+    localStorage.removeItem(KEY_TOKEN_EXPIRES_AT);
+    throw new Error(MISSING_SCOPE_MSG);
+  }
 
   const expiresAt = Date.now() + (expiresInSec * 1000) - 60000;
   localStorage.setItem(KEY_ACCESS_TOKEN, token);
@@ -279,6 +313,12 @@ export function requestGoogleAccessToken({ prompt = '' } = {}) {
             return reject(new Error(response.error_description || response.error));
           }
           if (response.access_token) {
+            if (!hasRequiredDriveScope(response.scope)) {
+              localStorage.removeItem(KEY_ACCESS_TOKEN);
+              localStorage.removeItem(KEY_TOKEN_EXPIRES_AT);
+              resolved = true;
+              return reject(new Error(MISSING_SCOPE_MSG));
+            }
             const expiresInSec = Number(response.expires_in) || 3500;
             const expiresAt = Date.now() + (expiresInSec * 1000) - 60000;
             localStorage.setItem(KEY_ACCESS_TOKEN, response.access_token);
@@ -472,7 +512,7 @@ export async function listAllCloudFiles(token) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`ดึงรายการไฟล์บน Google Drive ไม่สำเร็จ (${res.status}): ${errText}`);
+    throw new Error(formatDriveApiError(res.status, errText, 'ดึงรายการไฟล์บน Google Drive ไม่สำเร็จ'));
   }
   const result = await res.json();
   return result.files || [];
@@ -508,7 +548,7 @@ export async function findSyncFile(token) {
 
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`ค้นหาไฟล์ซิงค์บน Google Drive ไม่สำเร็จ (${res.status}): ${errText}`);
+    throw new Error(formatDriveApiError(res.status, errText, 'ค้นหาไฟล์ซิงค์บน Google Drive ไม่สำเร็จ'));
   }
 
   const result = await res.json();

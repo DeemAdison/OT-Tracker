@@ -943,13 +943,14 @@ export const useOtStore = defineStore('ot', {
       this.cloudSync.isSyncing = true;
       this.cloudSync.error = null;
       try {
-        const { profile } = await loginGoogleDrive({ promptConsent: false });
+        const { profile } = await loginGoogleDrive({ promptConsent: true });
         this.cloudSync.isConnected = true;
         this.cloudSync.user = profile;
         // Immediate bidirectional sync on login
         await this.syncGoogleDrive(true);
         return { success: true, profile };
       } catch (err) {
+        this.cloudSync.isTokenExpired = true;
         this.cloudSync.error = err.message || 'เข้าสู่ระบบด้วย Google ไม่สำเร็จ';
         throw err;
       } finally {

@@ -71,3 +71,9 @@ pnpm-debug.log*
 .env.local
 .env.*.local
 !.env.example
+
+# Personal Attendance PDFs & Local Database Backups (never publish to GitHub)
+HR_RP_003_TimeToWork.pdf
+*.pdf
+ot_database*.json
+OT_Tracker_Backup_*.json

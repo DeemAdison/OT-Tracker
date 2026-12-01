@@ -2,7 +2,7 @@
   "name": "ระบบบันทึกและคำนวณเงิน OT",
   "short_name": "OT Tracker",
   "description": "เครื่องมือบันทึกเวลาทำงานล่วงเวลาและคำนวณเงิน OT สำหรับเจ้าหน้าที่",
-  "start_url": "./index.html",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",

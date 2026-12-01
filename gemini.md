@@ -1093,6 +1093,11 @@
         - ซิงค์ `package-lock.json` (ไม่มี SQLite), ล้างไฟล์ archive เก่าก่อนบิลด์ Tauri, ปรับ path ของ `manifest.json`/`sw.js` เป็น relative (`./`), และเพิ่ม Workflow Deploy ขึ้น GitHub Pages (`https://deemadison.github.io/OT-Tracker/`) สำหรับติดตั้งเป็น PWA บน Windows โดยไม่ติด XDR 100%
       - ทดสอบอัตโนมัติผ่านครบ 13/13 ชุด, บิลด์ใหม่ครบทุกแพลตฟอร์ม (0 warnings) และรีสตาร์ท `OT Tracker.app` เรียบร้อย
       - แยก `deploy-pages.yml` เป็น 2 jobs (`build` → `deploy` with `needs: build`) ตามมาตรฐาน GitHub Pages เพื่อแก้ปัญหา `No artifacts named "github-pages" were found` เมื่อรันอัปโหลดและ deploy ใน job เดียวกัน
+      - ปรับ `getBrowserRedirectUri()` ใน `googleDriveSync.js` ให้ตัด `/index.html` ท้ายและบังคับลงท้ายด้วย `/` (พร้อมปรับ `manifest.json` `start_url` เป็น `./`) เพื่อป้องกัน `Error 400: redirect_uri_mismatch` บน GitHub Pages / PWA
+      - เพิ่มหน้า `public/privacy.html` (`https://deemadison.github.io/OT-Tracker/privacy.html`) สำหรับใช้กรอก Application privacy policy link เพื่อเปิดปุ่ม `Publish app` บน Google Cloud Console
+      - ตรวจจับสิทธิ์ `drive.appdata` ที่ขาดหายจากหน้าจอ Google Granular Consent (Error 403 `ACCESS_TOKEN_SCOPE_INSUFFICIENT`) ใน `googleDriveSync.js` และ `otStore.js`: ล้าง Token ที่ขาดสิทธิ์ออก, แสดงข้อความแนะนำภาษาไทยสั้นชัดเจนให้ติ๊กถูกช่อง Google Drive, และส่ง `promptConsent: true` เมื่อกดเชื่อมต่อใหม่
+      - ถอดไฟล์ส่วนตัว `HR_RP_003_TimeToWork.pdf` ออกจาก Git index (`git rm --cached`) พร้อมเพิ่มกติกาป้องกันไฟล์ `.pdf` และไฟล์สำรองฐานข้อมูลใน `.gitignore`
+      - อัปเกรด `public/sw.js` เป็น `ot-tracker-v2`: ใช้กลยุทธ์ Network-First สำหรับหน้า HTML/`manifest.json` (รับอัปเดตใหม่อัตโนมัติเมื่อออนไลน์ + ยังใช้งาน Offline ได้ 100%) และข้ามการดักคำขอ cross-origin (Google OAuth / Drive API) และ `/__db__`
 
 
 
