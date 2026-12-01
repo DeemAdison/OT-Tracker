@@ -51,9 +51,17 @@ async function handleGoogleRestore() {
   isSyncingGoogle.value = true;
   errorMsg.value = '';
   try {
-    await store.loginGoogle();
-    toast.success('เชื่อมต่อและดึงข้อมูลเดิมจาก Google Drive สำเร็จแล้ว!');
-    emit('completed');
+    const res = await store.loginGoogle();
+    if (!store.isFirstRun) {
+      toast.success('เชื่อมต่อและดึงข้อมูลเดิมจาก Google Drive สำเร็จแล้ว!');
+      emit('completed');
+    } else {
+      // Connected to a brand-new Google account with no previous OT backup yet
+      if (res?.profile?.name && !form.value.employeeName) {
+        form.value.employeeName = res.profile.name;
+      }
+      toast.info('เชื่อมต่อ Google Drive สำเร็จแล้ว (ยังไม่มีข้อมูลสำรองเดิม) กรุณากรอกข้อมูลด้านล่างเพื่อเริ่มใช้งาน');
+    }
   } catch (err) {
     console.error('Google Restore in setup error:', err);
     errorMsg.value = 'ไม่สามารถดึงข้อมูลจาก Google Drive ได้: ' + (err.message || 'โปรดตรวจสอบการเชื่อมต่อ');

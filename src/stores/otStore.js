@@ -946,9 +946,9 @@ export const useOtStore = defineStore('ot', {
         const { profile } = await loginGoogleDrive({ promptConsent: true });
         this.cloudSync.isConnected = true;
         this.cloudSync.user = profile;
-        // Immediate bidirectional sync on login
-        await this.syncGoogleDrive(true);
-        return { success: true, profile };
+        // Immediate bidirectional sync on login (bypass self-lock held by loginGoogle)
+        const syncResult = await this.syncGoogleDrive(true, { bypassLock: true });
+        return { success: true, profile, syncResult };
       } catch (err) {
         this.cloudSync.isTokenExpired = true;
         this.cloudSync.error = err.message || 'เข้าสู่ระบบด้วย Google ไม่สำเร็จ';
@@ -965,8 +965,8 @@ export const useOtStore = defineStore('ot', {
         const { profile } = await setManualAccessToken(token);
         this.cloudSync.isConnected = true;
         this.cloudSync.user = profile;
-        await this.syncGoogleDrive(true);
-        return { success: true, profile };
+        const syncResult = await this.syncGoogleDrive(true, { bypassLock: true });
+        return { success: true, profile, syncResult };
       } catch (err) {
         this.cloudSync.error = err.message || 'บันทึก Token ไม่สำเร็จ';
         throw err;
@@ -997,8 +997,8 @@ export const useOtStore = defineStore('ot', {
       this.cloudSync.clientId = getClientId();
     },
 
-    async syncGoogleDrive(allowPrompt = false) {
-      if (this.cloudSync.isSyncing) return;
+    async syncGoogleDrive(allowPrompt = false, { bypassLock = false } = {}) {
+      if (this.cloudSync.isSyncing && !bypassLock) return;
       if (!this.cloudSync.isConnected && !allowPrompt) return;
 
       this.cloudSync.isSyncing = true;
@@ -1007,8 +1007,13 @@ export const useOtStore = defineStore('ot', {
         const res = await syncWithGoogleDrive({ allowPrompt });
         this.cloudSync.lastSyncTime = res.lastSync;
         this.cloudSync.isTokenExpired = false;
-        // Refresh local store
-        this.settings = await getSettings();
+        // Refresh local store immediately so UI & InitialSetupModal react without manual page reload
+        const loadedSettings = await getSettings();
+        if (loadedSettings.employeeName && !loadedSettings.isConfigured) {
+          loadedSettings.isConfigured = true;
+          await dbSaveSettings(loadedSettings);
+        }
+        this.settings = loadedSettings;
         this.presets = await getPresets();
         await this.loadCurrentMonthData();
 
@@ -1026,7 +1031,9 @@ export const useOtStore = defineStore('ot', {
         this.cloudSync.error = err.message || 'การซิงค์ข้อมูลกับ Google Drive ขัดข้อง';
         throw err;
       } finally {
-        this.cloudSync.isSyncing = false;
+        if (!bypassLock) {
+          this.cloudSync.isSyncing = false;
+        }
       }
     },
 

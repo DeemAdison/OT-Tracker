@@ -1098,6 +1098,7 @@
       - ตรวจจับสิทธิ์ `drive.appdata` ที่ขาดหายจากหน้าจอ Google Granular Consent (Error 403 `ACCESS_TOKEN_SCOPE_INSUFFICIENT`) ใน `googleDriveSync.js` และ `otStore.js`: ล้าง Token ที่ขาดสิทธิ์ออก, แสดงข้อความแนะนำภาษาไทยสั้นชัดเจนให้ติ๊กถูกช่อง Google Drive, และส่ง `promptConsent: true` เมื่อกดเชื่อมต่อใหม่
       - ถอดไฟล์ส่วนตัว `HR_RP_003_TimeToWork.pdf` ออกจาก Git index (`git rm --cached`) พร้อมเพิ่มกติกาป้องกันไฟล์ `.pdf` และไฟล์สำรองฐานข้อมูลใน `.gitignore`
       - อัปเกรด `public/sw.js` เป็น `ot-tracker-v2`: ใช้กลยุทธ์ Network-First สำหรับหน้า HTML/`manifest.json` (รับอัปเดตใหม่อัตโนมัติเมื่อออนไลน์ + ยังใช้งาน Offline ได้ 100%) และข้ามการดักคำขอ cross-origin (Google OAuth / Drive API) และ `/__db__`
+      - แก้บั๊ก Deadlock ใน `otStore.loginGoogle()` และ `saveManualToken()` ที่ตั้ง `cloudSync.isSyncing = true` ก่อนเรียก `syncGoogleDrive(true)` ทำให้ `syncGoogleDrive` รีเทิร์นออกทันทีโดยไม่ดึงข้อมูลและไม่ปิด `InitialSetupModal` (ต้องกดรีเฟรชหน้าเอง) — เพิ่ม `{ bypassLock: true }`, อัปเดต `settings.isConfigured` อัตโนมัติหลังดึงข้อมูลเดิมสำเร็จ, และใน `InitialSetupModal.vue` หากเป็นบัญชีใหม่ที่ยังไม่มีข้อมูลสำรองเดิมให้เติมชื่อจากบัญชี Google และแจ้งผู้ใช้กรอกข้อมูลเริ่มต้นทันที
 
 
 
