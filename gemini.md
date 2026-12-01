@@ -1092,6 +1092,7 @@
       - `.github/workflows/build-windows.yml`, `.github/workflows/deploy-pages.yml`, `index.html`, `package-lock.json`, `SettingsModal.vue`:
         - ซิงค์ `package-lock.json` (ไม่มี SQLite), ล้างไฟล์ archive เก่าก่อนบิลด์ Tauri, ปรับ path ของ `manifest.json`/`sw.js` เป็น relative (`./`), และเพิ่ม Workflow Deploy ขึ้น GitHub Pages (`https://deemadison.github.io/OT-Tracker/`) สำหรับติดตั้งเป็น PWA บน Windows โดยไม่ติด XDR 100%
       - ทดสอบอัตโนมัติผ่านครบ 13/13 ชุด, บิลด์ใหม่ครบทุกแพลตฟอร์ม (0 warnings) และรีสตาร์ท `OT Tracker.app` เรียบร้อย
+      - แยก `deploy-pages.yml` เป็น 2 jobs (`build` → `deploy` with `needs: build`) ตามมาตรฐาน GitHub Pages เพื่อแก้ปัญหา `No artifacts named "github-pages" were found` เมื่อรันอัปโหลดและ deploy ใน job เดียวกัน
 
 
 
