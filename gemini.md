@@ -1111,3 +1111,20 @@
 
 
 
+
+### 2026-12-09 — ระบบอัปเดตอัตโนมัติในแอป (OTA Web-Bundle v2.0.0) ครบทั้ง macOS, Windows, Android และ GitHub Pages
+- **สคริปต์สร้างแพ็กเกจ OTA & GitHub Pages (`scripts/build-ota.mjs`, `release-notes.json`, `package.json`, `.github/workflows/deploy-pages.yml`)**:
+  - เพิ่มคำสั่ง `npm run build:ota` สร้าง `dist/ota/web-bundle.zip` (~871 KB, pure Node.js ZIP ไม่มี dependency ภายนอก) และ `dist/ota/manifest.json` พร้อม `webVersion`, `minShellVersion`, `forceUpdate`, `sha256`, `size`, และ `changes[]`
+  - อัปเดต `deploy-pages.yml` ให้สร้างและเผยแพร่ `https://deemadison.github.io/OT-Tracker/ota/manifest.json` + `web-bundle.zip` อัตโนมัติทุกครั้งที่ push
+- **ฝั่งหน้าเว็บ Vue 3 (`src/services/otaUpdater.js`, `src/components/OtaUpdateModal.vue`, `src/App.vue`)**:
+  - ตรวจจับแพลตฟอร์มอัตโนมัติ (`macOS App` / `Windows App` / `Android App` / `Web / PWA`), เช็ก `manifest.json` เบื้องหลัง, แสดงแถบแจ้งอัปเดต + หน้าต่าง "มีอะไรใหม่ในการอัปเดตครั้งนี้" พร้อมเลขเวอร์ชันและปุ่มเช็กอัปเดตที่ Footer
+  - เรียก `markOtaHealthy()` หลังบูตแอปสำเร็จเพื่อยืนยันสถานะและป้องกัน Auto-Rollback
+- **Native Shell Overlay ทั้ง 3 แพลตฟอร์ม (Origin Pinning + SHA-256 + Zip-Slip Guard + Atomic Swap + Auto-Rollback)**:
+  - **macOS (`macos-app/main.m`, `Info.plist`)**: อัปเกรด `AssetSchemeHandler` อ่านจาก `~/Library/Application Support/OT_Tracker/web-dist/` (fallback ไป `Resources/dist`), ใช้ `CC_SHA256` + `ditto -xk` + รีโหลด `app://localhost/index.html` โดยคง Google OAuth พอร์ต `42815` และข้อมูลเดิมครบถ้วน
+  - **Windows (`windows-app/server.ps1`)**: เพิ่ม local endpoints `/__ota__/info`, `/__ota__/healthy`, `/__ota__/apply` อ่านจาก `%LOCALAPPDATA%\OT_Tracker\web-dist\` พร้อม `Get-FileHash SHA256` และ `ZipFile` Zip-Slip guard
+  - **Android (`android-app/.../MainActivity.java`, `WebAppInterface.java`, `build.gradle`)**: เพิ่ม `OtaOverlayPathHandler` อ่านจาก `getFilesDir()/web-dist/` (fallback ไป `assets/`) คง virtual domain `https://appassets.androidplatform.net/` และ OAuth `42815` เดิมครบถ้วน
+- **ผลการบิลด์ v2.0.0 (`shellVersion: 2`)**:
+  - macOS: `OT Tracker.app` (Universal 2), `OT_Tracker_Setup.pkg` (1.3 MB), `OT_Tracker_macOS.zip`
+  - Windows: `OT_Tracker.exe` (840 KB), `OT_Tracker_Setup.exe` (868 KB), `OT_Tracker_Windows.zip`
+  - Android: `android-app/OT_Tracker_Android.apk` (6.4 MB, `versionCode 2`, `versionName 2.0.0`)
+  - OTA Bundle: `dist/ota/web-bundle.zip` (871 KB, `unzip -t` ผ่าน 11/11) + `dist/ota/manifest.json`

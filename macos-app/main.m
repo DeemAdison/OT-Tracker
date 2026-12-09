@@ -1,20 +1,25 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <sys/socket.h>
 #import <netinet/in.h>
 #import <arpa/inet.h>
 #import <unistd.h>
 
+static const NSInteger kOTShellVersion = 2;
+
 @interface AssetSchemeHandler : NSObject <WKURLSchemeHandler>
-@property (nonatomic, copy) NSString *distPath;
+@property (atomic, copy) NSString *distPath;
+@property (atomic, copy) NSString *bundledDistPath;
 @end
 
 @implementation AssetSchemeHandler
 
-- (instancetype)initWithDistPath:(NSString *)path {
+- (instancetype)initWithDistPath:(NSString *)path bundledPath:(NSString *)bundledPath {
     self = [super init];
     if (self) {
         _distPath = [[path stringByStandardizingPath] copy];
+        _bundledDistPath = [[bundledPath stringByStandardizingPath] copy];
     }
     return self;
 }
@@ -26,16 +31,20 @@
         path = @"/index.html";
     }
 
-    NSString *candidate = [[self.distPath stringByAppendingPathComponent:path] stringByStandardizingPath];
-    if (![candidate hasPrefix:self.distPath]) {
-        candidate = [self.distPath stringByAppendingPathComponent:@"index.html"];
+    NSString *activeRoot = self.distPath ?: self.bundledDistPath;
+    NSString *candidate = [[activeRoot stringByAppendingPathComponent:path] stringByStandardizingPath];
+    if (![candidate hasPrefix:activeRoot]) {
+        candidate = [activeRoot stringByAppendingPathComponent:@"index.html"];
     }
 
     NSString *filePath = candidate;
     BOOL isDir = NO;
     if (![[NSFileManager defaultManager] fileExistsAtPath:filePath isDirectory:&isDir] || isDir) {
         // Fallback for SPA routing
-        filePath = [self.distPath stringByAppendingPathComponent:@"index.html"];
+        filePath = [activeRoot stringByAppendingPathComponent:@"index.html"];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:filePath] && self.bundledDistPath) {
+            filePath = [self.bundledDistPath stringByAppendingPathComponent:@"index.html"];
+        }
     }
 
     NSData *data = [NSData dataWithContentsOfFile:filePath];
@@ -81,8 +90,11 @@
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) WKWebView *webView;
 @property (nonatomic, strong) WKWebView *hiddenPrintWebView;
+@property (nonatomic, strong) AssetSchemeHandler *schemeHandler;
+@property (nonatomic, copy) NSString *bundledDistPath;
 @property (nonatomic, assign) int serverSocket;
 @property (nonatomic, assign) BOOL isListeningAuth;
+@property (nonatomic, assign) BOOL otaUpdating;
 @end
 
 @implementation AppDelegate
@@ -114,7 +126,7 @@
     self.window.delegate = self;
     [self.window center];
 
-    // 3. Locate dist folder
+    // 3. Locate bundled dist folder + resolve active OTA overlay (with auto-rollback safety)
     NSString *bundleResPath = [[NSBundle mainBundle] resourcePath];
     NSString *distPath = [bundleResPath stringByAppendingPathComponent:@"dist"];
 
@@ -122,13 +134,17 @@
         NSString *currentDir = [[NSFileManager defaultManager] currentDirectoryPath];
         distPath = [currentDir stringByAppendingPathComponent:@"dist"];
     }
+    self.bundledDistPath = distPath;
+
+    NSString *activeDist = [self resolveInitialDistPath:distPath];
+    BOOL usingOta = ![activeDist isEqualToString:distPath];
 
     // 4. Setup WKWebView Configuration
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     config.websiteDataStore = [WKWebsiteDataStore defaultDataStore];
 
-    AssetSchemeHandler *schemeHandler = [[AssetSchemeHandler alloc] initWithDistPath:distPath];
-    [config setURLSchemeHandler:schemeHandler forURLScheme:@"app"];
+    self.schemeHandler = [[AssetSchemeHandler alloc] initWithDistPath:activeDist bundledPath:distPath];
+    [config setURLSchemeHandler:self.schemeHandler forURLScheme:@"app"];
 
     WKUserContentController *userContent = [[WKUserContentController alloc] init];
     [userContent addScriptMessageHandler:self name:@"nativeSaveFile"];
@@ -137,6 +153,15 @@
     [userContent addScriptMessageHandler:self name:@"nativeSaveDatabase"];
     [userContent addScriptMessageHandler:self name:@"nativeLoadDatabase"];
     [userContent addScriptMessageHandler:self name:@"nativeGoogleAuth"];
+    [userContent addScriptMessageHandler:self name:@"nativeApplyOtaUpdate"];
+    [userContent addScriptMessageHandler:self name:@"nativeOtaHealthy"];
+
+    NSString *shellInitJs = [NSString stringWithFormat:@"window.__OT_SHELL_INFO__ = { platform: 'macos', shellVersion: %ld, activeSource: '%@' };",
+                             (long)kOTShellVersion, usingOta ? @"ota" : @"bundled"];
+    WKUserScript *shellScript = [[WKUserScript alloc] initWithSource:shellInitJs
+                                                       injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                                    forMainFrameOnly:YES];
+    [userContent addUserScript:shellScript];
     config.userContentController = userContent;
 
     config.applicationNameForUserAgent = @"Version/17.5 Safari/605.1.15";
@@ -156,7 +181,7 @@
     [NSApp activateIgnoringOtherApps:YES];
 }
 
-- (NSString *)databaseFilePath {
+- (NSString *)appSupportDirPath {
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
     NSString *appSupportDir = [paths firstObject];
     NSString *otDir = [appSupportDir stringByAppendingPathComponent:@"OT_Tracker"];
@@ -164,7 +189,183 @@
     if (![[NSFileManager defaultManager] fileExistsAtPath:otDir isDirectory:&isDir]) {
         [[NSFileManager defaultManager] createDirectoryAtPath:otDir withIntermediateDirectories:YES attributes:nil error:nil];
     }
-    return [otDir stringByAppendingPathComponent:@"ot_database.json"];
+    return otDir;
+}
+
+- (NSString *)otaDistDirPath {
+    return [[self appSupportDirPath] stringByAppendingPathComponent:@"web-dist"];
+}
+
+- (NSString *)otaPrevDirPath {
+    return [[self appSupportDirPath] stringByAppendingPathComponent:@"web-dist-prev"];
+}
+
+- (NSString *)otaPendingMarkerPath {
+    return [[self appSupportDirPath] stringByAppendingPathComponent:@"ota_pending.txt"];
+}
+
+- (NSString *)resolveInitialDistPath:(NSString *)bundledPath {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *otaDir = [self otaDistDirPath];
+    NSString *prevDir = [self otaPrevDirPath];
+    NSString *marker = [self otaPendingMarkerPath];
+
+    // Auto-rollback if a newly applied OTA crashed or failed to report healthy on previous launch
+    if ([fm fileExistsAtPath:marker]) {
+        NSString *countStr = [NSString stringWithContentsOfFile:marker encoding:NSUTF8StringEncoding error:nil];
+        NSInteger attempts = [countStr integerValue];
+        if (attempts >= 1) {
+            [fm removeItemAtPath:otaDir error:nil];
+            if ([fm fileExistsAtPath:[prevDir stringByAppendingPathComponent:@"index.html"]]) {
+                [fm moveItemAtPath:prevDir toPath:otaDir error:nil];
+            }
+            [fm removeItemAtPath:marker error:nil];
+        } else {
+            [@"1" writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        }
+    }
+
+    if ([fm fileExistsAtPath:[otaDir stringByAppendingPathComponent:@"index.html"]]) {
+        return otaDir;
+    }
+    return bundledPath;
+}
+
+- (NSString *)sha256HexForData:(NSData *)data {
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, hash);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+        [hex appendFormat:@"%02x", hash[i]];
+    }
+    return hex;
+}
+
+- (void)applyOtaUpdateWithDict:(NSDictionary *)dict {
+    if (self.otaUpdating) return;
+    NSString *bundleUrl = [dict[@"bundleUrl"] isKindOfClass:[NSString class]] ? dict[@"bundleUrl"] : @"";
+    NSString *expectedSha = [dict[@"sha256"] isKindOfClass:[NSString class]] ? dict[@"sha256"] : @"";
+    NSString *webVer = [dict[@"webVersion"] isKindOfClass:[NSString class]] ? dict[@"webVersion"] : @"";
+
+    if (![bundleUrl hasPrefix:@"https://deemadison.github.io/OT-Tracker/"]) {
+        [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"error", @"error": @"URL อัปเดตไม่ได้รับอนุญาต" }];
+        return;
+    }
+
+    self.otaUpdating = YES;
+    [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"downloading", @"message": @"กำลังดาวน์โหลดแพ็กเกจอัปเดต..." }];
+
+    NSURL *url = [NSURL URLWithString:bundleUrl];
+    NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:45.0];
+
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+        if (error || !data || data.length < 100) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.otaUpdating = NO;
+                [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"error", @"error": error.localizedDescription ?: @"ดาวน์โหลดไฟล์อัปเดตไม่สำเร็จ" }];
+            });
+            return;
+        }
+
+        NSHTTPURLResponse *httpResp = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+        if (httpResp && (httpResp.statusCode < 200 || httpResp.statusCode >= 300)) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.otaUpdating = NO;
+                [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"error", @"error": [NSString stringWithFormat:@"เซิร์ฟเวอร์ตอบกลับ HTTP %ld", (long)httpResp.statusCode] }];
+            });
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"verifying", @"message": @"กำลังตรวจสอบความถูกต้องไฟล์ (SHA-256)..." }];
+        });
+
+        NSString *actualSha = [self sha256HexForData:data];
+        if (expectedSha.length > 0 && ![actualSha.lowercaseString isEqualToString:expectedSha.lowercaseString]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.otaUpdating = NO;
+                [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"error", @"error": @"ตรวจสอบ SHA-256 ไม่ผ่าน กรุณาลองใหม่อีกครั้ง" }];
+            });
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"extracting", @"message": @"กำลังแตกไฟล์และสลับเวอร์ชัน..." }];
+        });
+
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *baseDir = [self appSupportDirPath];
+        NSString *zipPath = [baseDir stringByAppendingPathComponent:@"ota-download.zip"];
+        NSString *stageDir = [baseDir stringByAppendingPathComponent:@"web-dist-stage"];
+        NSString *otaDir = [self otaDistDirPath];
+        NSString *prevDir = [self otaPrevDirPath];
+
+        [fm removeItemAtPath:zipPath error:nil];
+        [fm removeItemAtPath:stageDir error:nil];
+        [fm createDirectoryAtPath:stageDir withIntermediateDirectories:YES attributes:nil error:nil];
+
+        NSError *writeErr = nil;
+        if (![data writeToFile:zipPath options:NSDataWritingAtomic error:&writeErr]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.otaUpdating = NO;
+                [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"error", @"error": @"เขียนไฟล์อัปเดตไม่สำเร็จ" }];
+            });
+            return;
+        }
+
+        NSTask *unzip = [[NSTask alloc] init];
+        unzip.executableURL = [NSURL fileURLWithPath:@"/usr/bin/ditto"];
+        unzip.arguments = @[@"-xk", zipPath, stageDir];
+        NSError *taskErr = nil;
+        [unzip launchAndReturnError:&taskErr];
+        [unzip waitUntilExit];
+        [fm removeItemAtPath:zipPath error:nil];
+
+        if (taskErr || unzip.terminationStatus != 0 || ![fm fileExistsAtPath:[stageDir stringByAppendingPathComponent:@"index.html"]]) {
+            [fm removeItemAtPath:stageDir error:nil];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.otaUpdating = NO;
+                [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"error", @"error": @"แตกไฟล์อัปเดตไม่สำเร็จ (ไม่พบ index.html)" }];
+            });
+            return;
+        }
+
+        // Atomic swap with previous version preserved for auto-rollback
+        [fm removeItemAtPath:prevDir error:nil];
+        if ([fm fileExistsAtPath:otaDir]) {
+            [fm moveItemAtPath:otaDir toPath:prevDir error:nil];
+        }
+        NSError *moveErr = nil;
+        if (![fm moveItemAtPath:stageDir toPath:otaDir error:&moveErr]) {
+            if ([fm fileExistsAtPath:prevDir]) [fm moveItemAtPath:prevDir toPath:otaDir error:nil];
+            [fm removeItemAtPath:stageDir error:nil];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.otaUpdating = NO;
+                [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{ @"status": @"error", @"error": @"สลับโฟลเดอร์เวอร์ชันใหม่ไม่สำเร็จ" }];
+            });
+            return;
+        }
+
+        [@"0" writeToFile:[self otaPendingMarkerPath] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.otaUpdating = NO;
+            self.schemeHandler.distPath = otaDir;
+            [self sendJsonCallback:@"__onNativeOtaStatus" payload:@{
+                @"status": @"reloading",
+                @"message": [NSString stringWithFormat:@"อัปเดตเป็น v%@ เรียบร้อย! กำลังรีโหลด...", webVer]
+            }];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(450 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                NSURL *appURL = [NSURL URLWithString:@"app://localhost/index.html"];
+                [self.webView loadRequest:[NSURLRequest requestWithURL:appURL]];
+            });
+        });
+    }];
+    [task resume];
+}
+
+- (NSString *)databaseFilePath {
+    return [[self appSupportDirPath] stringByAppendingPathComponent:@"ot_database.json"];
 }
 
 - (void)injectDatabaseToWebView:(WKWebView *)webView {
@@ -423,6 +624,11 @@
         NSDictionary *dict = [message.body isKindOfClass:[NSDictionary class]] ? (NSDictionary *)message.body : @{};
         NSString *clientId = dict[@"clientId"] ?: @"786851092864-sottu7l3vc3pg2pk9cf27gmkj5ik1b6s.apps.googleusercontent.com";
         [self startLocalOAuthServerWithClientId:clientId];
+    } else if ([message.name isEqualToString:@"nativeApplyOtaUpdate"]) {
+        NSDictionary *dict = [message.body isKindOfClass:[NSDictionary class]] ? (NSDictionary *)message.body : @{};
+        [self applyOtaUpdateWithDict:dict];
+    } else if ([message.name isEqualToString:@"nativeOtaHealthy"]) {
+        [[NSFileManager defaultManager] removeItemAtPath:[self otaPendingMarkerPath] error:nil];
     }
 }
 

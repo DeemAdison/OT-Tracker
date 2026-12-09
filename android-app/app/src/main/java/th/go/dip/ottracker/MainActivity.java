@@ -23,31 +23,59 @@ import androidx.appcompat.app.AppCompatActivity;
 import android.webkit.JsResult;
 import androidx.webkit.WebViewAssetLoader;
 import android.os.Message;
+import org.json.JSONObject;
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public class MainActivity extends AppCompatActivity {
 
     private static final String TAG = "OTTracker";
+    private static final int SHELL_VERSION = 2;
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private ActivityResultLauncher<Intent> fileChooserLauncher;
+    private volatile boolean usingOtaBundle = false;
+    private final AtomicBoolean otaUpdating = new AtomicBoolean(false);
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Map root "/" directly to android assets directory
-        // This ensures both /index.html and /assets/... resolve perfectly without 404
+        // Resolve active OTA overlay with auto-rollback safety before serving WebView assets
+        resolveInitialOtaState();
+        final WebViewAssetLoader.AssetsPathHandler bundledHandler = new WebViewAssetLoader.AssetsPathHandler(this);
+        final WebViewAssetLoader.PathHandler overlayHandler = path -> {
+            if (usingOtaBundle) {
+                WebResourceResponse otaResp = serveFromOtaDir(path);
+                if (otaResp != null) return otaResp;
+            }
+            return bundledHandler.handle(path);
+        };
+
+        // Map root "/" to OTA overlay first, falling back to bundled assets (keeps origin identical so localStorage stays intact)
         final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
             .setDomain("appassets.androidplatform.net")
-            .addPathHandler("/", new WebViewAssetLoader.AssetsPathHandler(this))
+            .addPathHandler("/", overlayHandler)
             .build();
 
         // Register File Chooser for PDF / Backup selection
@@ -211,6 +239,256 @@ public class MainActivity extends AppCompatActivity {
 
         // Load index.html directly from root of virtual origin https://appassets.androidplatform.net/index.html
         webView.loadUrl("https://appassets.androidplatform.net/index.html");
+    }
+
+    // =========================================================================
+    // OTA Web-Bundle Auto-Updater (SHA-256 + Zip-Slip Guard + Auto-Rollback)
+    // =========================================================================
+    private File otaDistDir() {
+        return new File(getFilesDir(), "web-dist");
+    }
+
+    private File otaPrevDir() {
+        return new File(getFilesDir(), "web-dist-prev");
+    }
+
+    private File otaPendingMarker() {
+        return new File(getFilesDir(), "ota_pending.txt");
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File c : children) deleteRecursive(c);
+            }
+        }
+        f.delete();
+    }
+
+    private void resolveInitialOtaState() {
+        File otaDir = otaDistDir();
+        File prevDir = otaPrevDir();
+        File marker = otaPendingMarker();
+
+        if (marker.exists()) {
+            int attempts = 1;
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(marker), StandardCharsets.UTF_8))) {
+                String s = br.readLine();
+                if (s != null) attempts = Integer.parseInt(s.trim());
+            } catch (Exception ignored) { }
+
+            if (attempts >= 1) {
+                deleteRecursive(otaDir);
+                if (new File(prevDir, "index.html").isFile()) {
+                    prevDir.renameTo(otaDir);
+                }
+                marker.delete();
+            } else {
+                try (FileOutputStream fos = new FileOutputStream(marker)) {
+                    fos.write("1".getBytes(StandardCharsets.UTF_8));
+                } catch (Exception ignored) { }
+            }
+        }
+        usingOtaBundle = new File(otaDir, "index.html").isFile();
+    }
+
+    public String getOtaShellInfoJson() {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("platform", "android");
+            obj.put("shellVersion", SHELL_VERSION);
+            obj.put("activeSource", usingOtaBundle ? "ota" : "bundled");
+            return obj.toString();
+        } catch (Exception e) {
+            return "{\"platform\":\"android\",\"shellVersion\":2,\"activeSource\":\"bundled\"}";
+        }
+    }
+
+    public void markOtaHealthy() {
+        File marker = otaPendingMarker();
+        if (marker.exists()) marker.delete();
+    }
+
+    private static String guessMimeType(String path) {
+        String lower = path.toLowerCase(Locale.US);
+        if (lower.endsWith(".html")) return "text/html";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".ico")) return "image/x-icon";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        if (lower.endsWith(".woff")) return "font/woff";
+        if (lower.endsWith(".ttf")) return "font/ttf";
+        if (lower.endsWith(".wasm")) return "application/wasm";
+        if (lower.endsWith(".pdf")) return "application/pdf";
+        if (lower.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (lower.endsWith(".xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        return "application/octet-stream";
+    }
+
+    private WebResourceResponse serveFromOtaDir(String rawPath) {
+        try {
+            File otaRoot = otaDistDir();
+            String rootCanonical = otaRoot.getCanonicalPath();
+            String rel = (rawPath == null || rawPath.isEmpty() || "/".equals(rawPath)) ? "index.html" : rawPath;
+            while (rel.startsWith("/")) rel = rel.substring(1);
+
+            File target = new File(otaRoot, rel);
+            String targetCanonical = target.getCanonicalPath();
+            if (!targetCanonical.startsWith(rootCanonical + File.separator) || !target.isFile()) {
+                target = new File(otaRoot, "index.html");
+                if (!target.isFile()) return null;
+            }
+
+            String mime = guessMimeType(target.getName());
+            String encoding = (mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") || mime.contains("svg"))
+                    ? "utf-8" : null;
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-cache");
+            headers.put("Access-Control-Allow-Origin", "*");
+            return new WebResourceResponse(mime, encoding, 200, "OK", headers, new FileInputStream(target));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void emitOtaStatus(String status, String message, String error) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("status", status);
+            if (message != null) obj.put("message", message);
+            if (error != null) obj.put("error", error);
+            String js = "if (window.__onNativeOtaStatus) window.__onNativeOtaStatus(" + obj.toString() + ");";
+            runOnUiThread(() -> {
+                if (webView != null) webView.evaluateJavascript(js, null);
+            });
+        } catch (Exception ignored) { }
+    }
+
+    public void applyOtaUpdate(String bundleUrl, String expectedSha256, String webVersion) {
+        if (bundleUrl == null || !bundleUrl.startsWith("https://deemadison.github.io/OT-Tracker/")) {
+            emitOtaStatus("error", null, "URL อัปเดตไม่ได้รับอนุญาต");
+            return;
+        }
+        if (!otaUpdating.compareAndSet(false, true)) return;
+
+        emitOtaStatus("downloading", "กำลังดาวน์โหลดแพ็กเกจอัปเดต...", null);
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            File zipFile = new File(getCacheDir(), "ota-download.zip");
+            File stageDir = new File(getFilesDir(), "web-dist-stage");
+            try {
+                if (zipFile.exists()) zipFile.delete();
+                deleteRecursive(stageDir);
+
+                conn = (HttpURLConnection) new URL(bundleUrl).openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(45000);
+                conn.setRequestProperty("Cache-Control", "no-cache");
+
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    throw new IllegalStateException("เซิร์ฟเวอร์ตอบกลับ HTTP " + code);
+                }
+
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                byte[] buf = new byte[128 * 1024];
+                try (InputStream in = new BufferedInputStream(conn.getInputStream(), 128 * 1024);
+                     FileOutputStream fos = new FileOutputStream(zipFile)) {
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        fos.write(buf, 0, n);
+                        md.update(buf, 0, n);
+                    }
+                    fos.flush();
+                }
+
+                emitOtaStatus("verifying", "กำลังตรวจสอบความถูกต้องไฟล์ (SHA-256)...", null);
+                byte[] digest = md.digest();
+                StringBuilder hex = new StringBuilder(digest.length * 2);
+                for (byte b : digest) {
+                    hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+                    hex.append(Character.forDigit(b & 0xF, 16));
+                }
+                String actualSha = hex.toString();
+                if (expectedSha256 != null && !expectedSha256.trim().isEmpty()
+                        && !actualSha.equalsIgnoreCase(expectedSha256.trim())) {
+                    throw new SecurityException("ตรวจสอบ SHA-256 ไม่ผ่าน กรุณาลองใหม่อีกครั้ง");
+                }
+
+                emitOtaStatus("extracting", "กำลังแตกไฟล์และสลับเวอร์ชัน...", null);
+                if (!stageDir.mkdirs() && !stageDir.isDirectory()) {
+                    throw new IllegalStateException("สร้างโฟลเดอร์ชั่วคราวไม่สำเร็จ");
+                }
+                String stageCanonical = stageDir.getCanonicalPath();
+
+                try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
+                    ZipEntry entry;
+                    while ((entry = zis.getNextEntry()) != null) {
+                        if (entry.isDirectory()) {
+                            zis.closeEntry();
+                            continue;
+                        }
+                        File outFile = new File(stageDir, entry.getName());
+                        String outCanonical = outFile.getCanonicalPath();
+                        if (!outCanonical.startsWith(stageCanonical + File.separator)) {
+                            throw new SecurityException("ตรวจพบไฟล์ที่ไม่ปลอดภัยในแพ็กเกจอัปเดต");
+                        }
+                        File parent = outFile.getParentFile();
+                        if (parent != null && !parent.exists()) parent.mkdirs();
+                        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                            int n;
+                            while ((n = zis.read(buf)) != -1) fos.write(buf, 0, n);
+                        }
+                        zis.closeEntry();
+                    }
+                }
+                zipFile.delete();
+
+                if (!new File(stageDir, "index.html").isFile()) {
+                    throw new IllegalStateException("แพ็กเกจอัปเดตไม่สมบูรณ์ (ไม่พบ index.html)");
+                }
+
+                // Atomic swap with previous version kept for auto-rollback
+                File otaDir = otaDistDir();
+                File prevDir = otaPrevDir();
+                deleteRecursive(prevDir);
+                if (otaDir.exists()) otaDir.renameTo(prevDir);
+                if (!stageDir.renameTo(otaDir)) {
+                    if (prevDir.exists()) prevDir.renameTo(otaDir);
+                    throw new IllegalStateException("สลับโฟลเดอร์เวอร์ชันใหม่ไม่สำเร็จ");
+                }
+
+                try (FileOutputStream fos = new FileOutputStream(otaPendingMarker())) {
+                    fos.write("0".getBytes(StandardCharsets.UTF_8));
+                } catch (Exception ignored) { }
+
+                usingOtaBundle = true;
+                emitOtaStatus("reloading", "อัปเดตเป็น v" + (webVersion != null ? webVersion : "") + " เรียบร้อย! กำลังรีโหลด...", null);
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.postDelayed(() -> {
+                            webView.clearCache(true);
+                            webView.loadUrl("https://appassets.androidplatform.net/index.html");
+                        }, 450);
+                    }
+                });
+            } catch (Throwable e) {
+                deleteRecursive(stageDir);
+                if (zipFile.exists()) zipFile.delete();
+                emitOtaStatus("error", null, e.getMessage() != null ? e.getMessage() : "อัปเดตไม่สำเร็จ");
+            } finally {
+                if (conn != null) conn.disconnect();
+                otaUpdating.set(false);
+            }
+        }).start();
     }
 
     // =========================================================================

@@ -11,8 +11,11 @@ import UploadPdfModal from './components/UploadPdfModal.vue';
 import InitialSetupModal from './components/InitialSetupModal.vue';
 import SettingsModal from './components/SettingsModal.vue';
 import PrintPreviewModal from './components/PrintPreviewModal.vue';
+import OtaUpdateModal from './components/OtaUpdateModal.vue';
+import { APP_VERSION } from './services/otaUpdater';
 
 const store = useOtStore();
+const otaRef = ref(null);
 
 // Modal States
 const showDailyModal = ref(false);
@@ -66,7 +69,9 @@ onMounted(async () => {
 
   <!-- Main Authenticated App Dashboard -->
   <div v-else class="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col font-thai text-slate-800 dark:text-slate-100 transition-colors">
-    
+    <!-- OTA Auto-Update Banner & What's New Modal -->
+    <OtaUpdateModal ref="otaRef" />
+
     <!-- Top Navigation -->
     <Navbar 
       @open-upload="showUploadModal = true"
@@ -95,8 +100,28 @@ onMounted(async () => {
     </main>
 
     <!-- Footer -->
-    <footer class="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 py-4 text-center text-xs text-secondary dark:text-slate-400">
-      <p>ระบบบันทึกและคำนวณเงิน OT (Personal OT Tracker) • {{ store.settings.department || 'บันทึกเวลาทำงานล่วงเวลาส่วนบุคคล' }} • รองรับการทำงานแบบ Offline บน macOS & Windows</p>
+    <footer class="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 py-4 px-4 text-center text-xs text-secondary dark:text-slate-400">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+        <span>ระบบบันทึกและคำนวณเงิน OT (Personal OT Tracker) • {{ store.settings.department || 'บันทึกเวลาทำงานล่วงเวลาส่วนบุคคล' }}</span>
+        <span class="hidden sm:inline">•</span>
+        <span class="font-mono font-semibold text-slate-600 dark:text-slate-300">
+          v{{ APP_VERSION }} ({{ otaRef?.shellInfo?.label || 'App' }})
+        </span>
+        <button
+          type="button"
+          @click="otaRef?.runCheck(false)"
+          class="underline text-primary hover:text-red-800 font-semibold ml-1"
+        >
+          เช็กอัปเดต
+        </button>
+        <button
+          type="button"
+          @click="otaRef?.openWhatsNew()"
+          class="underline text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 ml-1"
+        >
+          มีอะไรใหม่
+        </button>
+      </div>
     </footer>
 
     <!-- Modals -->

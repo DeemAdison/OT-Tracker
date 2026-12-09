@@ -1,4 +1,4 @@
-param(
+﻿param(
     [int]$Port = 53123,
     [string]$DistPath = "dist",
     [string]$PortFile = ""
@@ -9,6 +9,13 @@ if (-not (Test-Path $dataDir)) {
     New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
 }
 $dbFile = Join-Path $dataDir "ot_database.json"
+$otaDir = Join-Path $dataDir "web-dist"
+$otaPrevDir = Join-Path $dataDir "web-dist-prev"
+$otaPendingMarker = Join-Path $dataDir "ota_pending.txt"
+$shellVersion = 2
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $listener = New-Object System.Net.HttpListener
 $prefix = "http://127.0.0.1:$Port/"
@@ -57,7 +64,42 @@ $mimeTypes = @{
     ".xlsx"  = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 }
 
-$fullDist = (Resolve-Path $DistPath).Path
+$bundledDist = (Resolve-Path $DistPath).Path
+
+# Auto-rollback guard if newly applied OTA failed to report healthy on previous launch
+if (Test-Path $otaPendingMarker -PathType Leaf) {
+    try {
+        $attempts = [int]([System.IO.File]::ReadAllText($otaPendingMarker).Trim())
+    } catch {
+        $attempts = 1
+    }
+    if ($attempts -ge 1) {
+        if (Test-Path $otaDir) { Remove-Item -Path $otaDir -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path (Join-Path $otaPrevDir "index.html") -PathType Leaf) {
+            Move-Item -Path $otaPrevDir -Destination $otaDir -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -Path $otaPendingMarker -Force -ErrorAction SilentlyContinue
+    } else {
+        [System.IO.File]::WriteAllText($otaPendingMarker, "1", [System.Text.Encoding]::ASCII)
+    }
+}
+
+$fullDist = $bundledDist
+$activeSource = "bundled"
+if (Test-Path (Join-Path $otaDir "index.html") -PathType Leaf) {
+    $fullDist = [System.IO.Path]::GetFullPath($otaDir)
+    $activeSource = "ota"
+}
+
+function Write-JsonResponse($resp, [int]$statusCode, [string]$jsonText) {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($jsonText)
+    $resp.StatusCode = $statusCode
+    $resp.ContentType = "application/json; charset=utf-8"
+    $resp.ContentLength64 = $bytes.Length
+    $resp.Headers.Add("Cache-Control", "no-store")
+    $resp.OutputStream.Write($bytes, 0, $bytes.Length)
+    $resp.Close()
+}
 
 while ($listener.IsListening) {
     try {
@@ -70,6 +112,97 @@ while ($listener.IsListening) {
             $response.StatusCode = 200
             $response.Close()
             break
+        }
+
+        # OTA Endpoints: /__ota__/info, /__ota__/healthy, /__ota__/apply
+        if ($urlPath -eq "/__ota__/info") {
+            $infoJson = "{`"platform`":`"windows`",`"shellVersion`":$shellVersion,`"activeSource`":`"$activeSource`"}"
+            Write-JsonResponse $response 200 $infoJson
+            continue
+        }
+
+        if ($urlPath -eq "/__ota__/healthy" -and $request.HttpMethod -eq "POST") {
+            if (Test-Path $otaPendingMarker) {
+                Remove-Item -Path $otaPendingMarker -Force -ErrorAction SilentlyContinue
+            }
+            Write-JsonResponse $response 200 '{"ok":true}'
+            continue
+        }
+
+        if ($urlPath -eq "/__ota__/apply" -and $request.HttpMethod -eq "POST") {
+            try {
+                $reader = New-Object System.IO.StreamReader($request.InputStream, [System.Text.Encoding]::UTF8)
+                $rawBody = $reader.ReadToEnd()
+                $reader.Close()
+                $payload = $rawBody | ConvertFrom-Json
+                $bundleUrl = [string]$payload.bundleUrl
+                $expectedSha = ([string]$payload.sha256).Trim().ToLower()
+                $webVersion = [string]$payload.webVersion
+
+                if (-not $bundleUrl.StartsWith("https://deemadison.github.io/OT-Tracker/", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    Write-JsonResponse $response 400 '{"ok":false,"error":"URL อัปเดตไม่ได้รับอนุญาต"}'
+                    continue
+                }
+
+                $zipPath = Join-Path $dataDir "ota-download.zip"
+                $stageDir = Join-Path $dataDir "web-dist-stage"
+                if (Test-Path $zipPath) { Remove-Item -Path $zipPath -Force -ErrorAction SilentlyContinue }
+                if (Test-Path $stageDir) { Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
+
+                Invoke-WebRequest -Uri $bundleUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 45
+
+                if (-not [string]::IsNullOrEmpty($expectedSha)) {
+                    $actualSha = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+                    if ($actualSha -ne $expectedSha) {
+                        Remove-Item -Path $zipPath -Force -ErrorAction SilentlyContinue
+                        Write-JsonResponse $response 400 '{"ok":false,"error":"ตรวจสอบความถูกต้องไฟล์ไม่ผ่าน (SHA-256 ไม่ตรง)"}'
+                        continue
+                    }
+                }
+
+                New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+                $stageFull = [System.IO.Path]::GetFullPath($stageDir)
+                if (-not $stageFull.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
+                    $stageFull += [System.IO.Path]::DirectorySeparatorChar
+                }
+
+                $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+                try {
+                    foreach ($entry in $zip.Entries) {
+                        if ([string]::IsNullOrEmpty($entry.Name)) { continue }
+                        $destPath = [System.IO.Path]::GetFullPath((Join-Path $stageDir $entry.FullName))
+                        if (-not $destPath.StartsWith($stageFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+                            throw "Zip Slip entry detected"
+                        }
+                        $destDir = [System.IO.Path]::GetDirectoryName($destPath)
+                        if (-not (Test-Path $destDir)) { New-Item -ItemType Directory -Path $destDir -Force | Out-Null }
+                        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true)
+                    }
+                } finally {
+                    $zip.Dispose()
+                }
+                Remove-Item -Path $zipPath -Force -ErrorAction SilentlyContinue
+
+                if (-not (Test-Path (Join-Path $stageDir "index.html") -PathType Leaf)) {
+                    Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                    Write-JsonResponse $response 400 '{"ok":false,"error":"แพ็กเกจอัปเดตไม่สมบูรณ์ (ไม่พบ index.html)"}'
+                    continue
+                }
+
+                if (Test-Path $otaPrevDir) { Remove-Item -Path $otaPrevDir -Recurse -Force -ErrorAction SilentlyContinue }
+                if (Test-Path $otaDir) { Move-Item -Path $otaDir -Destination $otaPrevDir -Force }
+                Move-Item -Path $stageDir -Destination $otaDir -Force
+                [System.IO.File]::WriteAllText($otaPendingMarker, "0", [System.Text.Encoding]::ASCII)
+
+                $fullDist = [System.IO.Path]::GetFullPath($otaDir)
+                $activeSource = "ota"
+                $okJson = "{`"ok`":true,`"webVersion`":`"$webVersion`"}"
+                Write-JsonResponse $response 200 $okJson
+            } catch {
+                $errMsg = ($_.Exception.Message -replace '"', "'")
+                Write-JsonResponse $response 500 "{`"ok`":false,`"error`":`"อัปเดตไม่สำเร็จ: $errMsg`"}"
+            }
+            continue
         }
 
         # Disk Persistence Endpoint: GET / POST /__db__

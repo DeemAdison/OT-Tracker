@@ -99,4 +99,26 @@ public class WebAppInterface {
             e.printStackTrace();
         }
     }
+
+    @JavascriptInterface
+    public String getShellInfo() {
+        if (activity instanceof MainActivity) {
+            return ((MainActivity) activity).getOtaShellInfoJson();
+        }
+        return "{\"platform\":\"android\",\"shellVersion\":2,\"activeSource\":\"bundled\"}";
+    }
+
+    @JavascriptInterface
+    public void markOtaHealthy(String version) {
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).markOtaHealthy();
+        }
+    }
+
+    @JavascriptInterface
+    public void applyOtaUpdate(String bundleUrl, String sha256, String webVersion) {
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).applyOtaUpdate(bundleUrl, sha256, webVersion);
+        }
+    }
 }

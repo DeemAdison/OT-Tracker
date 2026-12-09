@@ -12,6 +12,7 @@ echo "=== คัดลอก Assets ลงใน android-app/app/src/main/assets
 mkdir -p "$DIR/app/src/main/assets"
 rm -rf "$DIR"/app/src/main/assets/*
 cp -r dist/* "$DIR/app/src/main/assets/"
+rm -rf "$DIR/app/src/main/assets/ota"
 rm -f "$DIR"/app/src/main/assets/*.exe "$DIR"/app/src/main/assets/*.pkg "$DIR"/app/src/main/assets/*.zip
 
 echo "=== ตรวจสอบเครื่องมือ Android ==="
