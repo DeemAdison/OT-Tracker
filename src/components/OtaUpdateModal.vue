@@ -5,6 +5,7 @@ import { useToast } from 'vue-toastification';
 import {
   APP_VERSION,
   CURRENT_RELEASE_NOTES,
+  compareSemver,
   detectShellInfo,
   markOtaHealthy,
   checkOtaUpdate,
@@ -27,14 +28,25 @@ const hasUpdate = computed(() => Boolean(updateState.value?.hasUpdate));
 const needsShellUpgrade = computed(() => Boolean(updateState.value?.needsShellUpgrade));
 const activeManifest = computed(() => updateState.value?.manifest || null);
 
-const displayChanges = computed(() => {
+const displaySections = computed(() => {
   const m = activeManifest.value;
-  if (m && Array.isArray(m.changes) && m.changes.length > 0) return m.changes;
-  if (m && m.notes) return [m.notes];
-  if (Array.isArray(CURRENT_RELEASE_NOTES.changes) && CURRENT_RELEASE_NOTES.changes.length > 0) {
-    return CURRENT_RELEASE_NOTES.changes;
+  if (hasUpdate.value && m && Array.isArray(m.history) && m.history.length > 0) {
+    const missed = m.history.filter(
+      (entry) => entry && entry.version && compareSemver(entry.version, APP_VERSION) > 0 && Array.isArray(entry.changes) && entry.changes.length > 0
+    );
+    if (missed.length > 0) return missed;
   }
-  return ['ปรับปรุงประสิทธิภาพและความเสถียรของระบบ OT Tracker'];
+  if (hasUpdate.value && m) {
+    const items = Array.isArray(m.changes) && m.changes.length > 0 ? m.changes : (m.notes ? [m.notes] : []);
+    if (items.length > 0) return [{ version: m.webVersion, changes: items }];
+  }
+  if (Array.isArray(CURRENT_RELEASE_NOTES.history) && CURRENT_RELEASE_NOTES.history.length > 0) {
+    return CURRENT_RELEASE_NOTES.history.slice(0, 3);
+  }
+  const fallback = Array.isArray(CURRENT_RELEASE_NOTES.changes) && CURRENT_RELEASE_NOTES.changes.length > 0
+    ? CURRENT_RELEASE_NOTES.changes
+    : ['ปรับปรุงประสิทธิภาพและความเสถียรของระบบ OT Tracker'];
+  return [{ version: APP_VERSION, changes: fallback }];
 });
 
 async function runCheck(silent = true) {
@@ -181,16 +193,26 @@ onMounted(async () => {
           </span>
         </div>
 
-        <!-- Release Notes List -->
-        <div>
-          <p class="text-xs font-bold text-slate-600 dark:text-slate-300 mb-2">
-            {{ hasUpdate ? 'มีอะไรใหม่ในการอัปเดตครั้งนี้:' : 'สรุปความสามารถของเวอร์ชันนี้:' }}
+        <!-- Release Notes List (supports multi-version history when user skipped releases) -->
+        <div class="max-h-64 overflow-y-auto pr-1 space-y-2.5">
+          <p class="text-xs font-bold text-slate-600 dark:text-slate-300">
+            {{ hasUpdate ? (displaySections.length > 1 ? `สรุปการเปลี่ยนแปลงทั้งหมด (${displaySections.length} เวอร์ชันที่ข้ามมา):` : 'มีอะไรใหม่ในการอัปเดตครั้งนี้:') : 'ประวัติการอัปเดตล่าสุด:' }}
           </p>
-          <ul class="space-y-2 text-xs sm:text-sm text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 rounded-xl p-3.5 list-disc pl-7">
-            <li v-for="(item, idx) in displayChanges" :key="idx" class="leading-relaxed">
-              {{ item }}
-            </li>
-          </ul>
+          <div
+            v-for="(sec, sIdx) in displaySections"
+            :key="sec.version || sIdx"
+            class="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 rounded-xl p-3.5 space-y-1.5"
+          >
+            <div v-if="displaySections.length > 1 || sec.date" class="flex items-center justify-between text-[11px] font-bold text-primary dark:text-red-400">
+              <span>v{{ sec.version }}</span>
+              <span v-if="sec.date" class="text-slate-400 font-normal">{{ sec.date }}</span>
+            </div>
+            <ul class="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200 list-disc pl-5">
+              <li v-for="(item, idx) in sec.changes" :key="idx" class="leading-relaxed">
+                {{ item }}
+              </li>
+            </ul>
+          </div>
         </div>
 
         <!-- Shell Upgrade Warning -->

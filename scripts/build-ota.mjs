@@ -146,6 +146,7 @@ const manifest = {
   builtAt: new Date().toISOString(),
   notes: String(releaseNotes.notes || ''),
   changes: Array.isArray(releaseNotes.changes) ? releaseNotes.changes.map(String) : [],
+  history: Array.isArray(releaseNotes.history) ? releaseNotes.history : [],
   releasesPageUrl: 'https://github.com/deemadison/OT-Tracker/releases',
 };
 

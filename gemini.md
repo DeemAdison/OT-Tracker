@@ -1128,3 +1128,7 @@
   - Windows: `OT_Tracker.exe` (840 KB), `OT_Tracker_Setup.exe` (868 KB), `OT_Tracker_Windows.zip`
   - Android: `android-app/OT_Tracker_Android.apk` (6.4 MB, `versionCode 2`, `versionName 2.0.0`)
   - OTA Bundle: `dist/ota/web-bundle.zip` (871 KB, `unzip -t` ผ่าน 11/11) + `dist/ota/manifest.json`
+
+### 2026-12-09 (v2.0.1) — เพิ่ม Multi-Version Changelog (`history[]`) และปล่อยอัปเดต OTA ทดสอบจริง
+- เพิ่มฟิลด์ `history[]` ใน `release-notes.json` และ `scripts/build-ota.mjs` พร้อมปรับ `OtaUpdateModal.vue` ให้กรองและแสดงรายการเปลี่ยนแปลงครบทุกเวอร์ชันที่ผู้ใช้ข้ามมา
+- บั๊มเวอร์ชันเป็น `v2.0.1` และ push ขึ้น GitHub Pages (`https://deemadison.github.io/OT-Tracker/ota/manifest.json`) สำหรับทดสอบอัปเดต OTA จริงจากแอป `v2.0.0` โดยไม่ต้องติดตั้งโปรแกรมใหม่
