@@ -984,7 +984,7 @@ onUnmounted(() => {
             class="w-4 h-4 text-primary rounded border-slate-300 dark:border-slate-700 focus:ring-primary shrink-0"
           />
           <span class="text-xs text-slate-700 dark:text-slate-300 font-medium">
-            นำรายการนี้ไปรวมในหลักฐานเบิกจ่ายเงิน OT ประจำเดือน
+            รวมรายการนี้ในการเบิกจ่ายค่าล่วงเวลา (OT) ประจำเดือน
           </span>
         </label>
 

@@ -1132,3 +1132,7 @@
 ### 2026-12-09 (v2.0.1) — เพิ่ม Multi-Version Changelog (`history[]`) และปล่อยอัปเดต OTA ทดสอบจริง
 - เพิ่มฟิลด์ `history[]` ใน `release-notes.json` และ `scripts/build-ota.mjs` พร้อมปรับ `OtaUpdateModal.vue` ให้กรองและแสดงรายการเปลี่ยนแปลงครบทุกเวอร์ชันที่ผู้ใช้ข้ามมา
 - บั๊มเวอร์ชันเป็น `v2.0.1` และ push ขึ้น GitHub Pages (`https://deemadison.github.io/OT-Tracker/ota/manifest.json`) สำหรับทดสอบอัปเดต OTA จริงจากแอป `v2.0.0` โดยไม่ต้องติดตั้งโปรแกรมใหม่
+
+### 2026-12-09 (v2.0.2) — ปรับข้อความตัวเลือกเบิกจ่าย OT ใน DailyLogModal และปล่อย OTA
+- เปลี่ยนข้อความใน `src/components/DailyLogModal.vue` จาก `"นำรายการนี้ไปรวมในหลักฐานเบิกจ่ายเงิน OT ประจำเดือน"` เป็น `"รวมรายการนี้ในการเบิกจ่ายค่าล่วงเวลา (OT) ประจำเดือน"`
+- อัปเดต `package.json` และ `release-notes.json` เป็น `v2.0.2` พร้อมปล่อยผ่าน GitHub Pages OTA (`https://deemadison.github.io/OT-Tracker/ota/manifest.json`)
