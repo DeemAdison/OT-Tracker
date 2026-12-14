@@ -1201,3 +1201,11 @@
   1. **ฝั่งหน้าเว็บ (`src/services/googleDriveSync.js`, `src/services/otaUpdater.js`) — ใช้งานได้ทันทีผ่าน OTA โดยไม่ต้องลง `.exe` ใหม่:** ตรวจ `hasLocalGoogleAuth` จาก `/__ota__/info` — หากยังเป็นตัว Tauri `v2.0.6` จะข้าม `invoke('start_google_auth')` แบบ synchronous แล้วใช้ GIS Popup + Full-Page Redirect (`http://127.0.0.1:53123`) อัตโนมัติทันที
   2. **ฝั่ง Rust (`src-tauri/src/lib.rs`, `Cargo.toml`, `tauri.conf.json`):** แยก `launch_google_auth_loopback()` และเปิด endpoint `POST /__google_auth__/start` + `"hasLocalGoogleAuth": true` บน Pure-Rust Local Server เพื่อเปิดเบราว์เซอร์หลักของ Windows (Chrome/Edge) ล็อกอินผ่านพอร์ต `42815` โดยไม่ติด Tauri ACL ตลอดไป
 - ทดสอบอัตโนมัติผ่านครบ **16/16 ชุด** และปล่อย `v2.0.10` ขึ้น GitHub Pages OTA + GitHub Actions Windows Tauri Build
+
+### 2026-12-14 (v2.0.11) — แก้ปัญหาหน้าจอขาวบนเครื่อง Windows บางเครื่อง (Non-Blocking Fonts, Lazy PDF, Edge 88+ Compatibility)
+- **`index.html`:**
+  - ปรับแท็ก `<link href="https://fonts.googleapis.com/...">` เป็น `media="print" onload="this.media='all'"` (Non-Render-Blocking) เพื่อไม่ให้เครื่องที่เน็ตออฟฟิศ/Proxy ดรอปหรือช้ากับ Google Fonts ค้างหน้าจอขาว 30–60 วินาที
+  - เพิ่ม Polyfill `Array.prototype.at`, `Array.prototype.toSorted`, `window.structuredClone` ร่วมกับ `Promise.withResolvers` และ `Object.hasOwn` และแสดงข้อมูล Origin/User-Agent ในการ์ดกู้คืนหน้าจอขาวเพื่อช่วยวินิจฉัยทันที
+- **`src/services/pdfParser.js`:** เปลี่ยนมาโหลด `pdfjs-dist` แบบ Lazy-Load (`await import('pdfjs-dist')`) เฉพาะตอนเรียก `parseAttendancePdf()` ลดขนาด JS หลักตอนเปิดแอปลงอย่างมาก และป้องกัน `pdfjs-dist` v4 ทำให้เครื่อง Windows 10 Edge/WebView2 รุ่นเก่าค้างหน้าขาวตอนบูต
+- **`vite.config.js`:** กำหนด `build.target: ['es2020', 'edge88', 'chrome88', 'safari14']` เพื่อรองรับเบราว์เซอร์และ WebView2 รุ่นเก่าบน Windows 10 ได้กว้างขึ้น
+- ทดสอบอัตโนมัติผ่านครบ **16/16 ชุด** (รวมทดสอบอ่าน `HR_RP_003_TimeToWork.pdf` จริงผ่าน Lazy-Load `pdfjs-dist`), บิลด์ OTA + Tauri `v2.0.11` และ push ขึ้น GitHub

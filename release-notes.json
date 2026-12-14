@@ -1,13 +1,23 @@
 {
-  "version": "2.0.10",
+  "version": "2.0.11",
   "minShellVersion": 2,
   "forceUpdate": false,
-  "notes": "แก้ปัญหาเชื่อมต่อ Google Drive บน Windows App (Tauri) ที่ขึ้น Command start_google_auth not allowed by ACL",
+  "notes": "แก้ปัญหาหน้าจอขาวบนเครื่อง Windows บางเครื่อง (ฟอนต์ไม่บล็อกหน้าจอ, แยกโหลด PDF ทีหลัง และรองรับ Edge/WebView2 รุ่นเก่าตั้งแต่ v88+)",
   "changes": [
-    "แก้ปัญหาเชื่อมต่อ Google Drive บน Tauri ที่ขึ้น 'Command start_google_auth not allowed by ACL' ให้สลับไปล็อกอินผ่าน http://127.0.0.1:53123 อัตโนมัติได้ทันทีผ่าน OTA โดยไม่ต้องลงโปรแกรมใหม่",
-    "เพิ่ม endpoint POST /__google_auth__/start ใน Pure-Rust Server ของ Tauri สำหรับเปิดเบราว์เซอร์หลัก (Chrome/Edge) ล็อกอินผ่านพอร์ต 42815 โดยไม่ติด Tauri ACL"
+    "เปลี่ยนการโหลด Google Fonts เป็นแบบ Non-Render-Blocking เพื่อให้เปิดหน้าโปรแกรมขึ้นทันทีแม้เน็ตออฟฟิศ/Proxy บล็อกหรือค้างการเชื่อมต่อไปยัง fonts.googleapis.com",
+    "แยกโหลดไลบรารีอ่าน PDF (pdfjs-dist) แบบ Lazy-Load เฉพาะตอนกดอัปโหลดไฟล์ ลดขนาดไฟล์เริ่มต้นและป้องกันเครื่อง Edge/WebView2 รุ่นเก่าค้างหน้าขาวตอนเปิดแอป",
+    "เพิ่ม Polyfill (Array.at, toSorted, structuredClone, Promise.withResolvers, Object.hasOwn) และลด build target รองรับ Windows 10 Edge/Chrome ตั้งแต่รุ่น 88+"
   ],
   "history": [
+    {
+      "version": "2.0.11",
+      "date": "2026-12-14",
+      "changes": [
+        "เปลี่ยนการโหลด Google Fonts เป็นแบบ Non-Render-Blocking เพื่อให้เปิดหน้าโปรแกรมขึ้นทันทีแม้เน็ตออฟฟิศ/Proxy บล็อกหรือค้างการเชื่อมต่อไปยัง fonts.googleapis.com",
+        "แยกโหลดไลบรารีอ่าน PDF (pdfjs-dist) แบบ Lazy-Load เฉพาะตอนกดอัปโหลดไฟล์ ลดขนาดไฟล์เริ่มต้นและป้องกันเครื่อง Edge/WebView2 รุ่นเก่าค้างหน้าขาวตอนเปิดแอป",
+        "เพิ่ม Polyfill (Array.at, toSorted, structuredClone, Promise.withResolvers, Object.hasOwn) และลด build target รองรับ Windows 10 Edge/Chrome ตั้งแต่รุ่น 88+"
+      ]
+    },
     {
       "version": "2.0.10",
       "date": "2026-12-14",

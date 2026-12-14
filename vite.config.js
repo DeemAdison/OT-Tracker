@@ -10,6 +10,9 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src')
     }
   },
+  build: {
+    target: ['es2020', 'edge88', 'chrome88', 'safari14']
+  },
   server: {
     port: 3000,
     strictPort: true,

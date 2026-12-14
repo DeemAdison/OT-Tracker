@@ -3,15 +3,29 @@
  * Extracts daily scan-in, scan-out, and calculates overtime candidates
  */
 
-import * as pdfjsLib from 'pdfjs-dist';
 import { getThaiHoliday, isWeekend, calculateCivilServiceOtHours, getCivilServiceReportTimes } from './thaiHolidays.js';
 
-// Configure pdfjs worker if available or disable worker in client-side bundle
-if (pdfjsLib.GlobalWorkerOptions) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/build/pdf.worker.min.mjs',
-    import.meta.url
-  ).toString();
+let pdfjsLibPromise = null;
+
+/**
+ * Lazy-load pdfjs-dist only when user actually parses a PDF file.
+ * Keeps initial app startup lightweight and prevents older Windows 10 Edge/WebView2 builds
+ * from crashing on modern pdfjs-dist internals during app boot.
+ */
+async function getPdfjsLib() {
+  if (!pdfjsLibPromise) {
+    pdfjsLibPromise = Promise.all([
+      import('pdfjs-dist'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ]).then(([mod, workerMod]) => {
+      const isNode = typeof process !== 'undefined' && Boolean(process.versions?.node);
+      if (!isNode && mod.GlobalWorkerOptions && workerMod?.default) {
+        mod.GlobalWorkerOptions.workerSrc = workerMod.default;
+      }
+      return mod;
+    });
+  }
+  return pdfjsLibPromise;
 }
 
 export const THAI_MONTHS = [
@@ -29,6 +43,7 @@ export async function parseAttendancePdf(fileOrBuffer) {
     throw new Error('Invalid file format. Expected File or ArrayBuffer.');
   }
 
+  const pdfjsLib = await getPdfjsLib();
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
   const pdfDoc = await loadingTask.promise;
   const numPages = pdfDoc.numPages;
