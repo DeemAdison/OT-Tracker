@@ -1191,3 +1191,6 @@
 
 ### 2026-12-14 (v2.0.8) — ปล่อยแพ็กเกจ OTA ทดสอบ Real-Time Auto-Popup (v2.0.7 → v2.0.8)
 - บั๊มเวอร์ชันใน `package.json` และ `release-notes.json` เป็น `v2.0.8` พร้อมบิลด์และ push ขึ้น GitHub Pages OTA เพื่อทดสอบการเด้ง Popup อัปเดตอัตโนมัติแบบเรียลไทม์บน Windows Tauri (`v2.0.7 → v2.0.8`)
+
+### 2026-12-14 (v2.0.9) — ปล่อยแพ็กเกจ OTA ทดสอบเพิ่มเติม (v2.0.8 → v2.0.9)
+- บั๊มเวอร์ชันใน `package.json` และ `release-notes.json` เป็น `v2.0.9` พร้อมบิลด์และ push ขึ้น GitHub Pages OTA สำหรับทดสอบ Real-Time Auto-Popup และ OTA Update ต่อเนื่อง
