@@ -28,6 +28,10 @@ export function formatBytes(bytes) {
 
 let cachedShellInfo = null;
 
+export function resetShellInfoCache() {
+  cachedShellInfo = null;
+}
+
 export async function detectShellInfo() {
   if (cachedShellInfo) return cachedShellInfo;
 
@@ -81,11 +85,25 @@ export async function detectShellInfo() {
     return cachedShellInfo;
   }
 
-  // 3. Windows Local PowerShell Server (http://127.0.0.1:<port>/__ota__/info)
-  if (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost') {
+  // 3. Tauri Native Desktop App (Windows/macOS .exe/.msi via tauri.localhost)
+  const host = (window.location.hostname || '').toLowerCase();
+  if (window.__TAURI_INTERNALS__ || window.__TAURI__ || host.includes('tauri.localhost')) {
+    cachedShellInfo = {
+      platform: 'tauri',
+      label: 'Windows App (Tauri)',
+      shellVersion: 1,
+      activeSource: 'bundled',
+      supportsOta: false,
+    };
+    return cachedShellInfo;
+  }
+
+  // 4. Windows Local PowerShell Server (http://127.0.0.1:<port>/__ota__/info)
+  if (host === '127.0.0.1' || host === 'localhost') {
     try {
       const res = await fetch('/__ota__/info', { cache: 'no-store' });
-      if (res.ok) {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && ct.includes('application/json')) {
         const info = await res.json();
         cachedShellInfo = {
           platform: 'windows',
@@ -97,9 +115,24 @@ export async function detectShellInfo() {
         return cachedShellInfo;
       }
     } catch {}
+
+    // If running on non-Vite local port (e.g. legacy Windows App v1 on 53123 without /__ota__/info),
+    // do NOT fall through to 'web' (which would just reload the old bundled files without updating!)
+    const port = String(window.location.port || '');
+    const isViteDev = port === '3000' || port === '5173' || port === '4173';
+    if (!isViteDev) {
+      cachedShellInfo = {
+        platform: 'windows',
+        label: 'Windows App (รุ่นเก่า)',
+        shellVersion: 1,
+        activeSource: 'bundled',
+        supportsOta: false,
+      };
+      return cachedShellInfo;
+    }
   }
 
-  // 4. Web / PWA (GitHub Pages or Browser)
+  // 5. Web / PWA (GitHub Pages or Browser)
   cachedShellInfo = {
     platform: 'web',
     label: 'Web / PWA',
@@ -171,27 +204,34 @@ export async function applyOtaUpdate(manifest, onProgress = () => {}) {
     throw new Error('ไม่พบลิงก์ไฟล์อัปเดต');
   }
 
-  // Case A: Web / PWA -> clear SW caches & reload fresh
+  // Case A: Web / PWA -> unregister SW, clear all caches, punch through HTTP max-age=600 cache & reload fresh
   if (shell.platform === 'web') {
-    onProgress({ status: 'downloading', message: 'กำลังรีเฟรชแคชเวอร์ชันล่าสุด...' });
-    if ('caches' in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
-    }
+    onProgress({ status: 'downloading', message: 'กำลังล้างแคชและดึงเวอร์ชันล่าสุด...' });
     if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+      await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
     }
+    if ('caches' in window) {
+      const keys = await caches.keys().catch(() => []);
+      await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
+    }
+    const ts = String(Date.now());
+    let targetUrl = window.location.href;
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.set('_ota', ts);
+      targetUrl = u.toString();
+      // Force Edge/Chrome to bypass GitHub Pages 10-minute HTTP cache before navigation
+      await fetch(targetUrl, { cache: 'no-store' }).catch(() => {});
+    } catch {}
     onProgress({ status: 'reloading', message: 'กำลังโหลดเวอร์ชันใหม่...' });
     setTimeout(() => {
       try {
-        const u = new URL(window.location.href);
-        u.searchParams.set('_ota', String(Date.now()));
-        window.location.replace(u.toString());
+        window.location.replace(targetUrl);
       } catch {
         window.location.reload();
       }
-    }, 400);
+    }, 350);
     return { ok: true };
   }
 

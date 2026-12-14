@@ -184,7 +184,9 @@ while ($listener.IsListening) {
                 if (Test-Path $zipPath) { Remove-Item -Path $zipPath -Force -ErrorAction SilentlyContinue }
                 if (Test-Path $stageDir) { Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
 
-                Invoke-WebRequest -Uri $bundleUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 45
+                $sep = if ($bundleUrl.Contains("?")) { "&" } else { "?" }
+                $downloadUrl = "$bundleUrl${sep}t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
+                Invoke-WebRequest -Uri $downloadUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 45
 
                 if (-not [string]::IsNullOrEmpty($expectedSha)) {
                     $actualSha = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()

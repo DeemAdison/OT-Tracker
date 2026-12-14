@@ -1,14 +1,23 @@
 {
-  "version": "2.0.4",
+  "version": "2.0.5",
   "minShellVersion": 2,
   "forceUpdate": false,
-  "notes": "เพิ่มความเร็วและเสถียรภาพระบบอัปเดต OTA บน Windows (ยืนยันสถานะทันทีตั้งแต่หน้า PIN และล้างไฟล์ OTA เก่าเมื่อติดตั้ง .exe ทับ)",
+  "notes": "แก้ปัญหาบน Windows ที่กดอัปเดตแล้วเด้งกลับหน้าใส่รหัสแต่เวอร์ชันไม่เปลี่ยน (ล้าง SW + ทะลุ HTTP cache 10 นาที และแยกตรวจจับ Tauri / Windows รุ่นเก่า)",
   "changes": [
-    "ยืนยันสถานะหลังอัปเดต OTA ทันทีตั้งแต่หน้าจอใส่ PIN ป้องกันระบบ Auto-Rollback ย้อนกลับผิดพลาดหากปิดโปรแกรมก่อนใส่รหัส",
-    "เร่งความเร็วการดาวน์โหลดไฟล์อัปเดต OTA บน Windows PowerShell 5.1 และรองรับ TLS 1.2/1.3",
-    "ให้ตัวติดตั้ง Windows (.exe) ล้างแคช OTA เก่าอัตโนมัติเมื่อติดตั้งเวอร์ชันใหม่ทับ (ไม่แตะต้องฐานข้อมูล ot_database.json)"
+    "แก้ปัญหาเว็บ/Edge PWA กดอัปเดตแล้วเด้งกลับหน้า PIN แต่เวอร์ชันเดิมค้าง: ถอน Service Worker เดิม, อัปเกรดแคชเป็น v4 (cache: no-store) และทะลุ HTTP cache 10 นาทีของ GitHub Pages ก่อนรีโหลด",
+    "แยกตรวจจับ Windows App (Tauri) และ Windows App รุ่นเก่า (v1) อย่างถูกต้อง ไม่ให้หลุดไปทำรีโหลดหลอกแบบ Web/PWA",
+    "เพิ่ม cache-buster (?t=...) ตอนดาวน์โหลดแพ็กเกจ OTA ใน Windows server.ps1 ป้องกัน Proxy แคชไฟล์เดิม"
   ],
   "history": [
+    {
+      "version": "2.0.5",
+      "date": "2026-12-14",
+      "changes": [
+        "แก้ปัญหาเว็บ/Edge PWA กดอัปเดตแล้วเด้งกลับหน้า PIN แต่เวอร์ชันเดิมค้าง: ถอน Service Worker เดิม, อัปเกรดแคชเป็น v4 (cache: no-store) และทะลุ HTTP cache 10 นาทีของ GitHub Pages ก่อนรีโหลด",
+        "แยกตรวจจับ Windows App (Tauri) และ Windows App รุ่นเก่า (v1) อย่างถูกต้อง ไม่ให้หลุดไปทำรีโหลดหลอกแบบ Web/PWA",
+        "เพิ่ม cache-buster (?t=...) ตอนดาวน์โหลดแพ็กเกจ OTA ใน Windows server.ps1 ป้องกัน Proxy แคชไฟล์เดิม"
+      ]
+    },
     {
       "version": "2.0.4",
       "date": "2026-12-14",

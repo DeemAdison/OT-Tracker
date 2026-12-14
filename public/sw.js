@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ot-tracker-v3';
+const CACHE_NAME = 'ot-tracker-v4';
 const PRECACHE_ASSETS = [
   './',
   './index.html',
@@ -78,7 +78,9 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/__ota__') ||
     url.pathname.includes('/__exit__') ||
     url.pathname.includes('/__ping__') ||
-    url.pathname.includes('/ota/')
+    url.pathname.includes('/ota/') ||
+    url.searchParams.has('_ota') ||
+    url.searchParams.has('_ot_recover')
   ) {
     return;
   }
@@ -89,10 +91,10 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('.html') ||
     url.pathname.endsWith('manifest.json');
 
-  // Network-First for HTML & manifest: always pick up latest deployment when online, fallback to cache offline
+  // Network-First with cache: 'no-store' so GitHub Pages max-age=600 never serves stale index.html after an update
   if (isHtmlOrManifest) {
     event.respondWith(
-      fetch(req, { cache: 'no-cache' })
+      fetch(req, { cache: 'no-store' })
         .then((networkRes) => {
           if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
             const copy = networkRes.clone();

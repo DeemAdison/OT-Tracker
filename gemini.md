@@ -1159,3 +1159,13 @@
 - `windows-app/server.ps1`: ปิด progress bar (`$ProgressPreference = 'SilentlyContinue'`) เร่งความเร็ว `Invoke-WebRequest` บน PowerShell 5.1 และเปิดรองรับ TLS 1.2/1.3
 - `windows-app/installer.nsi` & `windows-app/portable.nsi`: ล้างโฟลเดอร์ `dist` เก่าและ `%LOCALAPPDATA%\OT_Tracker\web-dist*` / `ota_pending.txt` อัตโนมัติเมื่อติดตั้ง `.exe` ทับ (โดยคงไฟล์ฐานข้อมูล `ot_database.json` ไว้ 100%)
 - บั๊มเวอร์ชันเป็น `v2.0.4` พร้อมบิลด์แพ็กเกจใหม่และ push ขึ้น GitHub Pages OTA สำหรับทดสอบกดอัปเดตจริงบน Windows/macOS/PWA
+
+### 2026-12-14 (v2.0.5) — แก้ปัญหาบน Windows กดอัปเดตแล้วเด้งกลับหน้าใส่ PIN แต่เวอร์ชันไม่เปลี่ยน
+- **สาเหตุที่ตรวจพบ:**
+  1. บน **Web / Edge PWA** (`https://deemadison.github.io/OT-Tracker/`): GitHub Pages ส่ง `Cache-Control: max-age=600` (10 นาที) และเดิม Case A ไม่ได้ `unregister()` Service Worker ก่อนรีโหลด รวมถึง `sw.js` ใช้ `cache: 'no-cache'` ทำให้ Edge โหลด `index.html` ตัวเก่าจากแคชกลับมา
+  2. บน **Windows App (Tauri)** (`tauri.localhost`) และ **Windows App รุ่นเก่า v1** (`127.0.0.1:53123` ที่ยังไม่มี `/__ota__/info` แบบ JSON): `detectShellInfo()` เดิมหลุดไปจับเป็น `platform: 'web'` ทำให้กดอัปเดตแล้วสั่งรีโหลดไฟล์เดิมซ้ำโดยไม่โหลดเวอร์ชันใหม่
+- **การแก้ไข:**
+  - `src/services/otaUpdater.js`: แยกตรวจจับ `platform: 'tauri'` (`Windows App (Tauri)`) และ `Windows App (รุ่นเก่า)` อย่างชัดเจน (`supportsOta: false` แสดงปุ่มโหลดตัวติดตั้งแทนการรีโหลดหลอก), และใน Case A (Web/PWA) ให้ `unregister()` Service Worker ทั้งหมด + ล้าง `caches` + `fetch(targetUrl, { cache: 'no-store' })` ทะลุ HTTP Cache 10 นาทีก่อน `window.location.replace(targetUrl)`
+  - `public/sw.js`: อัปเกรดเป็น `ot-tracker-v4`, ข้าม URL ที่มี `_ota`/`_ot_recover`, และเปลี่ยนการดึง HTML เป็น `fetch(req, { cache: 'no-store' })`
+  - `windows-app/server.ps1`: เพิ่ม `?t=<unix>` cache-buster ตอนดาวน์โหลด `web-bundle.zip` ป้องกัน Proxy แคชไฟล์เดิม
+  - เพิ่มชุดทดสอบอัตโนมัติชุดที่ 16 ครอบคลุมการตรวจจับแพลตฟอร์ม Tauri, Windows v1, Windows v2 และ Web/PWA ผ่านครบ 16/16 ชุด และบิลด์ปล่อย `v2.0.5`
