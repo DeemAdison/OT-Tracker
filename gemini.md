@@ -1153,3 +1153,9 @@
 - **ผลการทดสอบและบิลด์ `v2.0.3`:**
   - ชุดทดสอบอัตโนมัติ `verify_ot_tracker.mjs` ผ่านครบ **15/15 ชุด**
   - บิลด์ใหม่ครบทุกแพ็กเกจ: Windows (`OT_Tracker.exe`, `OT_Tracker_Setup.exe`, `OT_Tracker_Windows.zip`), macOS (`OT Tracker.app`, `OT_Tracker_Setup.pkg`, `OT_Tracker_macOS.zip`), และ OTA `dist/ota/web-bundle.zip` (`v2.0.3`, `unzip -t` ผ่าน 11/11)
+
+### 2026-12-14 (v2.0.4) — ปรับปรุงความเสถียรและความเร็ว OTA Update บน Windows สำหรับทดสอบอัปเดตจริง
+- `src/App.vue`: เรียก `markOtaHealthy()` ทันทีใน `onMounted` ตั้งแต่หน้าใส่ PIN เพื่อให้ระบบลบ `ota_pending.txt` ทันทีที่แอปบูตสำเร็จ ป้องกันการ Rollback ผิดพลาดเมื่อปิดโปรแกรมก่อนใส่ PIN
+- `windows-app/server.ps1`: ปิด progress bar (`$ProgressPreference = 'SilentlyContinue'`) เร่งความเร็ว `Invoke-WebRequest` บน PowerShell 5.1 และเปิดรองรับ TLS 1.2/1.3
+- `windows-app/installer.nsi` & `windows-app/portable.nsi`: ล้างโฟลเดอร์ `dist` เก่าและ `%LOCALAPPDATA%\OT_Tracker\web-dist*` / `ota_pending.txt` อัตโนมัติเมื่อติดตั้ง `.exe` ทับ (โดยคงไฟล์ฐานข้อมูล `ot_database.json` ไว้ 100%)
+- บั๊มเวอร์ชันเป็น `v2.0.4` พร้อมบิลด์แพ็กเกจใหม่และ push ขึ้น GitHub Pages OTA สำหรับทดสอบกดอัปเดตจริงบน Windows/macOS/PWA

@@ -81,9 +81,15 @@ Section "MainSection" SEC01
   File "README_WINDOWS.txt"
   File "ปลดล็อกและเปิดโปรแกรม.bat"
 
-  ; Web Application Assets
+  ; Web Application Assets (clean old hashed files before extracting new build)
+  RMDir /r "$INSTDIR\dist"
   SetOutPath "$INSTDIR\dist"
   File /r "dist\*.*"
+
+  ; Clear any older OTA overlay folder so newly installed version takes effect immediately (never touches ot_database.json)
+  RMDir /r "$LOCALAPPDATA\OT_Tracker\web-dist"
+  RMDir /r "$LOCALAPPDATA\OT_Tracker\web-dist-prev"
+  Delete "$LOCALAPPDATA\OT_Tracker\ota_pending.txt"
 
   ; Shortcuts
   SetOutPath "$INSTDIR"

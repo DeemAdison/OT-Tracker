@@ -12,7 +12,7 @@ import InitialSetupModal from './components/InitialSetupModal.vue';
 import SettingsModal from './components/SettingsModal.vue';
 import PrintPreviewModal from './components/PrintPreviewModal.vue';
 import OtaUpdateModal from './components/OtaUpdateModal.vue';
-import { APP_VERSION } from './services/otaUpdater';
+import { APP_VERSION, markOtaHealthy } from './services/otaUpdater';
 
 const store = useOtStore();
 const otaRef = ref(null);
@@ -59,6 +59,8 @@ function handlePdfUploaded() {
 
 onMounted(async () => {
   await store.init();
+  // Report healthy immediately once app mounts (even on PIN screen) so OTA auto-rollback clears right after reload
+  markOtaHealthy();
 });
 
 </script>

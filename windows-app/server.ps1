@@ -14,8 +14,13 @@ $otaPrevDir = Join-Path $dataDir "web-dist-prev"
 $otaPendingMarker = Join-Path $dataDir "ota_pending.txt"
 $shellVersion = 2
 
+$ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 12288
+} catch {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
 
 $listener = New-Object System.Net.HttpListener
 $prefix = "http://127.0.0.1:$Port/"

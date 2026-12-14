@@ -42,9 +42,15 @@ Section "Main"
   File "server.ps1"
   File "app.ico"
 
-  ; Web Application Assets
+  ; Web Application Assets (clean old hashed files before extracting new build)
+  RMDir /r "$LOCALAPPDATA\Programs\${PRODUCT_NAME_EN}\dist"
   SetOutPath "$LOCALAPPDATA\Programs\${PRODUCT_NAME_EN}\dist"
   File /r "dist\*.*"
+
+  ; Clear any older OTA overlay folder so newly downloaded portable exe takes effect immediately (never touches ot_database.json)
+  RMDir /r "$LOCALAPPDATA\OT_Tracker\web-dist"
+  RMDir /r "$LOCALAPPDATA\OT_Tracker\web-dist-prev"
+  Delete "$LOCALAPPDATA\OT_Tracker\ota_pending.txt"
 
   ; Launch Immediately
   SetOutPath "$LOCALAPPDATA\Programs\${PRODUCT_NAME_EN}"
