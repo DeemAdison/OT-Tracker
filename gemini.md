@@ -1181,3 +1181,10 @@
 - **`src/services/otaUpdater.js` & `src/main.js`:**
   - รองรับ `platform: 'tauri'` `supportsOta: true` (`shellVersion: 2`) ทั้ง `detectShellInfo`, `markOtaHealthy` และ `applyOtaUpdate`, พร้อม `bootstrapTauriOtaRuntime()` ย้ายข้อมูลเดิมจาก `tauri.localhost` ในครั้งแรกรอบเดียว
 - ทดสอบอัตโนมัติผ่านครบ 16/16 ชุด, บิลด์ `v2.0.6` และตรวจสอบผลคอมไพล์ Windows Tauri Installer บน GitHub Actions (`windows-latest`)
+
+### 2026-12-14 (v2.0.7) — ระบบเช็กอัปเดตแบบเรียลไทม์ + ออกแบบ Popup อัปเดตโฉมใหม่ (OTA Web Release)
+- **`src/components/OtaUpdateModal.vue`:**
+  - เพิ่มการเช็กอัปเดตแบบเรียลไทม์อัตโนมัติทุก 3 นาทีขณะเปิดแอปค้างไว้, ทันทีเมื่อสลับหน้าต่างกลับมา (`focus` / `visibilitychange`) และเมื่อเชื่อมต่อเน็ตใหม่ (`online`) พร้อม cooldown 30 วินาที และทำความสะอาด timer/listener ใน `onUnmounted`
+  - ปรับให้เด้ง **Popup Modal อัตโนมัติ** ทันทีที่พบเวอร์ชันใหม่ (จำเวอร์ชันที่แจ้งไปแล้วใน `sessionStorage` เพื่อไม่ให้เด้งกวนซ้ำหากผู้ใช้กด "ไว้ทีหลัง" จนกว่าจะมีเวอร์ชันใหม่กว่า)
+  - ออกแบบ Popup โฉมใหม่โทนสีแดง `#b31b27` (Hero Gradient Header พร้อม Ambient Glow, การ์ดเปรียบเทียบเวอร์ชัน `vเดิม → vใหม่`, รายการเปลี่ยนแปลงพร้อมไอคอนเช็กสีเขียว, แถบยืนยันความปลอดภัย SHA-256, แถบ Progress Animation, รองรับปุ่ม Esc และ Dark Mode)
+- ทดสอบอัตโนมัติผ่านครบ 16/16 ชุด และปล่อยอัปเดต OTA `v2.0.7` ขึ้น GitHub Pages สำหรับทดสอบกดอัปเดตจริงบน Tauri `v2.0.6` โดยไม่ต้องลง `.exe`/`.msi` ใหม่
