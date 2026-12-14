@@ -13,13 +13,26 @@ const LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS = 'ot_tracker_custom_holidays';
 const LOCAL_STORAGE_KEY_TOMBSTONES = 'ot_tracker_tombstones';
 const LOCAL_STORAGE_KEY_LAST_SAVED = 'ot_tracker_last_local_save';
 
-export function getTombstones() {
+function safeReadJson(key, fallback) {
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY_TOMBSTONES);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      return Array.isArray(parsed) ? parsed : fallback;
+    }
+    if (fallback && typeof fallback === 'object') {
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : fallback;
+    }
+    return parsed ?? fallback;
+  } catch (e) {
+    console.warn(`Corrupted localStorage key "${key}" recovered with fallback:`, e);
+    return fallback;
   }
+}
+
+export function getTombstones() {
+  return safeReadJson(LOCAL_STORAGE_KEY_TOMBSTONES, {});
 }
 
 export function saveTombstones(tombstones) {
@@ -176,12 +189,12 @@ export function syncToNativeStorage() {
     localStorage.setItem(LOCAL_STORAGE_KEY_LAST_SAVED, nowIso);
 
     const payload = {
-      settings: JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY_SETTINGS) || '{}'),
-      presets: JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY_PRESETS) || '[]'),
-      dailyLogs: JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY_LOGS) || '[]'),
-      attendanceScans: JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY_ATTENDANCE) || '[]'),
-      customHolidays: JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS) || '[]'),
-      tombstones: JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY_TOMBSTONES) || '{}'),
+      settings: safeReadJson(LOCAL_STORAGE_KEY_SETTINGS, {}),
+      presets: safeReadJson(LOCAL_STORAGE_KEY_PRESETS, []),
+      dailyLogs: safeReadJson(LOCAL_STORAGE_KEY_LOGS, []),
+      attendanceScans: safeReadJson(LOCAL_STORAGE_KEY_ATTENDANCE, []),
+      customHolidays: safeReadJson(LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS, []),
+      tombstones: safeReadJson(LOCAL_STORAGE_KEY_TOMBSTONES, {}),
       lastSaved: nowIso
     };
 
@@ -278,8 +291,8 @@ export function applyNativePayload(payload) {
 
 // ---------------- Settings ----------------
 export async function getSettings() {
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_SETTINGS);
-  return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : { ...DEFAULT_SETTINGS };
+  const saved = safeReadJson(LOCAL_STORAGE_KEY_SETTINGS, {});
+  return { ...DEFAULT_SETTINGS, ...saved };
 }
 
 export async function saveSettings(settings) {
@@ -294,9 +307,9 @@ export async function getDailyLogs(year, month) {
   const targetYear = Number(year);
   const targetMonth = Number(month);
 
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_LOGS);
-  const allLogs = raw ? JSON.parse(raw) : [];
+  const allLogs = safeReadJson(LOCAL_STORAGE_KEY_LOGS, []);
   return allLogs.filter(l => {
+    if (!l || typeof l !== 'object') return false;
     const lY = Number(l.year);
     const lM = Number(l.month);
     const yearMatch = lY === targetYear || lY + 543 === targetYear || lY - 543 === targetYear;
@@ -329,9 +342,8 @@ export async function saveDailyLog(log) {
   }
   if (item.id) clearTombstone(item.id);
 
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_LOGS);
-  const allLogs = raw ? JSON.parse(raw) : [];
-  const idx = allLogs.findIndex(l => l.id === item.id || (Number(l.year) === Number(item.year) && Number(l.month) === Number(item.month) && Number(l.day) === Number(item.day)));
+  const allLogs = safeReadJson(LOCAL_STORAGE_KEY_LOGS, []);
+  const idx = allLogs.findIndex(l => l && (l.id === item.id || (Number(l.year) === Number(item.year) && Number(l.month) === Number(item.month) && Number(l.day) === Number(item.day))));
   if (idx >= 0) {
     allLogs[idx] = item;
   } else {
@@ -343,9 +355,9 @@ export async function saveDailyLog(log) {
 }
 
 export async function deleteDailyLog(id, extraQuery = null) {
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_LOGS);
-  const allLogs = raw ? JSON.parse(raw) : [];
+  const allLogs = safeReadJson(LOCAL_STORAGE_KEY_LOGS, []);
   const filtered = allLogs.filter(l => {
+    if (!l || typeof l !== 'object') return false;
     if (id && l.id === id) return false;
     if (extraQuery && extraQuery.year && extraQuery.month && extraQuery.day) {
       if (Number(l.year) === Number(extraQuery.year) &&
@@ -363,8 +375,7 @@ export async function deleteDailyLog(id, extraQuery = null) {
 
 // ---------------- Task Presets ----------------
 export async function getPresets() {
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_PRESETS);
-  return raw ? JSON.parse(raw) : DEFAULT_PRESETS;
+  return safeReadJson(LOCAL_STORAGE_KEY_PRESETS, [...DEFAULT_PRESETS]);
 }
 
 export async function savePreset(preset) {
@@ -456,9 +467,8 @@ export function normalizeAttendanceScan(s) {
 
 export async function saveAttendanceScans(year, month, scans) {
   const normalizedScans = (scans || []).map(normalizeAttendanceScan);
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_ATTENDANCE);
-  let all = raw ? JSON.parse(raw) : [];
-  all = all.filter(s => !(Number(s.year) === Number(year) && Number(s.month) === Number(month)));
+  let all = safeReadJson(LOCAL_STORAGE_KEY_ATTENDANCE, []);
+  all = all.filter(s => s && !(Number(s.year) === Number(year) && Number(s.month) === Number(month)));
   all.push(...normalizedScans);
   localStorage.setItem(LOCAL_STORAGE_KEY_ATTENDANCE, JSON.stringify(all));
   syncToNativeStorage();
@@ -466,18 +476,16 @@ export async function saveAttendanceScans(year, month, scans) {
 }
 
 export async function getAttendanceScans(year, month) {
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_ATTENDANCE);
-  const all = raw ? JSON.parse(raw) : [];
+  const all = safeReadJson(LOCAL_STORAGE_KEY_ATTENDANCE, []);
   return all
-    .filter(s => Number(s.year) === Number(year) && Number(s.month) === Number(month))
+    .filter(s => s && Number(s.year) === Number(year) && Number(s.month) === Number(month))
     .map(normalizeAttendanceScan)
     .sort((a, b) => Number(a.day) - Number(b.day));
 }
 
 // ---------------- Custom Holidays & Day Overrides ----------------
 export async function getCustomHolidays(year, month) {
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS);
-  const all = raw ? JSON.parse(raw) : [];
+  const all = safeReadJson(LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS, []).filter(h => h && typeof h === 'object');
   if (year && month) {
     return all.filter(h => Number(h.year) === Number(year) && Number(h.month) === Number(month))
       .map(h => ({ ...h, year: Number(h.year), month: Number(h.month), day: Number(h.day) }))
@@ -502,9 +510,8 @@ export async function saveCustomHoliday(holiday) {
 
   clearHolidayTombstone(item);
 
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS);
-  let list = raw ? JSON.parse(raw) : [];
-  list = list.filter(h => h.id !== item.id && !(Number(h.year) === item.year && Number(h.month) === item.month && Number(h.day) === item.day));
+  let list = safeReadJson(LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS, []);
+  list = list.filter(h => h && h.id !== item.id && !(Number(h.year) === item.year && Number(h.month) === item.month && Number(h.day) === item.day));
   list.push(item);
   localStorage.setItem(LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS, JSON.stringify(list));
   syncToNativeStorage();
@@ -512,8 +519,7 @@ export async function saveCustomHoliday(holiday) {
 }
 
 export async function deleteCustomHoliday(idOrDay, year, month) {
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS);
-  let list = raw ? JSON.parse(raw) : [];
+  let list = safeReadJson(LOCAL_STORAGE_KEY_CUSTOM_HOLIDAYS, []).filter(h => h && typeof h === 'object');
 
   const toDelete = list.filter(h => {
     if (h.id === idOrDay) return true;
@@ -549,13 +555,11 @@ export async function clearAllData() {
 
 // ---------------- Full Database Backup & Restore ----------------
 export async function getAllDailyLogs() {
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_LOGS);
-  return raw ? JSON.parse(raw) : [];
+  return safeReadJson(LOCAL_STORAGE_KEY_LOGS, []).filter(l => l && typeof l === 'object');
 }
 
 export async function getAllAttendanceScans() {
-  const raw = localStorage.getItem(LOCAL_STORAGE_KEY_ATTENDANCE);
-  const all = raw ? JSON.parse(raw) : [];
+  const all = safeReadJson(LOCAL_STORAGE_KEY_ATTENDANCE, []).filter(s => s && typeof s === 'object');
   return all.map(normalizeAttendanceScan);
 }
 

@@ -171,7 +171,7 @@ export async function applyOtaUpdate(manifest, onProgress = () => {}) {
     throw new Error('ไม่พบลิงก์ไฟล์อัปเดต');
   }
 
-  // Case A: Web / PWA -> clear SW caches & reload
+  // Case A: Web / PWA -> clear SW caches & reload fresh
   if (shell.platform === 'web') {
     onProgress({ status: 'downloading', message: 'กำลังรีเฟรชแคชเวอร์ชันล่าสุด...' });
     if ('caches' in window) {
@@ -183,7 +183,15 @@ export async function applyOtaUpdate(manifest, onProgress = () => {}) {
       await Promise.all(regs.map((r) => r.update().catch(() => {})));
     }
     onProgress({ status: 'reloading', message: 'กำลังโหลดเวอร์ชันใหม่...' });
-    setTimeout(() => window.location.reload(), 400);
+    setTimeout(() => {
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.set('_ota', String(Date.now()));
+        window.location.replace(u.toString());
+      } catch {
+        window.location.reload();
+      }
+    }, 400);
     return { ok: true };
   }
 
@@ -203,8 +211,25 @@ export async function applyOtaUpdate(manifest, onProgress = () => {}) {
     if (!res.ok || !data.ok) {
       throw new Error(data.error || `อัปเดตไม่สำเร็จ (HTTP ${res.status})`);
     }
-    onProgress({ status: 'reloading', message: 'อัปเดตเรียบร้อย! กำลังรีโหลดโปรแกรม...' });
-    setTimeout(() => window.location.reload(), 500);
+    onProgress({ status: 'reloading', message: 'กำลังล้างแคชเก่าและรีโหลดโปรแกรม...' });
+    // Clear any legacy SW/Cache Storage on 127.0.0.1 so Edge loads the new hashed assets cleanly
+    if ('caches' in window) {
+      const keys = await caches.keys().catch(() => []);
+      await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
+    }
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+      await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+    }
+    setTimeout(() => {
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.set('_ota', String(Date.now()));
+        window.location.replace(u.toString());
+      } catch {
+        window.location.reload();
+      }
+    }, 450);
     return { ok: true };
   }
 

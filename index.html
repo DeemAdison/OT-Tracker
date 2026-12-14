@@ -2,7 +2,7 @@
 <html lang="th">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/png" href="./icon-192.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#b31b27" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -11,6 +11,21 @@
     <link rel="manifest" href="./manifest.json" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>ระบบบันทึกและคำนวณเงิน OT (Personal OT Tracker)</title>
+    <!-- Polyfills for older Windows Edge / Chrome / WebView2 builds (<119) -->
+    <script>
+      if (typeof Promise.withResolvers !== 'function') {
+        Promise.withResolvers = function () {
+          var resolve, reject;
+          var promise = new Promise(function (res, rej) { resolve = res; reject = rej; });
+          return { promise: promise, resolve: resolve, reject: reject };
+        };
+      }
+      if (typeof Object.hasOwn !== 'function') {
+        Object.hasOwn = function (obj, prop) {
+          return Object.prototype.hasOwnProperty.call(obj, prop);
+        };
+      }
+    </script>
     <!-- Google Fonts: IBM Plex Sans Thai & Sarabun (Official Civil Service Font) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,14 +34,160 @@
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
   <body class="bg-[#ffffff] text-slate-800 font-thai antialiased selection:bg-primary selection:text-white">
-    <div id="app"></div>
+    <div id="app">
+      <div id="ot-boot-splash" style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:'IBM Plex Sans Thai','Segoe UI',Tahoma,sans-serif;background:#f8fafc;color:#334155;padding:24px;box-sizing:border-box;">
+        <div style="text-align:center;">
+          <div style="width:42px;height:42px;margin:0 auto 14px;border:3px solid #e2e8f0;border-top-color:#b31b27;border-radius:50%;animation:otSpin 0.8s linear infinite;"></div>
+          <div style="font-size:15px;font-weight:700;color:#1e293b;">กำลังเปิดระบบบันทึกและคำนวณเงิน OT...</div>
+          <div style="font-size:12px;color:#64748b;margin-top:4px;">กรุณารอสักครู่</div>
+        </div>
+      </div>
+      <style>@keyframes otSpin{to{transform:rotate(360deg)}}</style>
+    </div>
+    <script>
+      (function () {
+        var bootErrors = [];
+        var recoveryKey = 'ot_boot_recovered_v3';
+
+        function clearBrowserCachesAndSw() {
+          var jobs = [];
+          try {
+            if ('caches' in window) {
+              jobs.push(caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              }).catch(function () {}));
+            }
+          } catch (e) {}
+          try {
+            if ('serviceWorker' in navigator) {
+              jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister().catch(function () {}); }));
+              }).catch(function () {}));
+            }
+          } catch (e) {}
+          return Promise.all(jobs);
+        }
+
+        function reloadFresh() {
+          clearBrowserCachesAndSw().finally(function () {
+            try {
+              var u = new URL(window.location.href);
+              u.searchParams.set('_ot_recover', String(Date.now()));
+              window.location.replace(u.toString());
+            } catch (e) {
+              window.location.reload();
+            }
+          });
+        }
+
+        function showBootRecovery(reason) {
+          if (window.__OT_APP_MOUNTED__) return;
+          var root = document.getElementById('app');
+          if (!root) return;
+          var safeReason = String(reason || 'โหลดไฟล์ระบบไม่สำเร็จ หรือแคชเบราว์เซอร์ไม่ตรงกับเวอร์ชันปัจจุบัน')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#f8fafc;font-family:\'IBM Plex Sans Thai\',\'Segoe UI\',Tahoma,sans-serif;box-sizing:border-box;">' +
+              '<div style="max-width:440px;width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:18px;padding:28px;box-shadow:0 12px 32px rgba(15,23,42,.08);text-align:center;">' +
+                '<div style="width:52px;height:52px;margin:0 auto 14px;border-radius:14px;background:#fef2f2;color:#b31b27;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700;">!</div>' +
+                '<h2 style="margin:0 0 8px;font-size:18px;color:#0f172a;">ไม่สามารถเปิดหน้าโปรแกรมได้ชั่วคราว</h2>' +
+                '<p style="margin:0 0 14px;font-size:13px;color:#475569;line-height:1.6;">สาเหตุที่พบบ่อยคือแคชเดิมค้างหลังอัปเดตเวอร์ชัน กดปุ่มด้านล่างเพื่อล้างแคชและเปิดใหม่ได้เลยครับ (ข้อมูล OT ของคุณจะไม่สูญหาย)</p>' +
+                '<div style="text-align:left;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:16px;font-size:11px;color:#64748b;word-break:break-word;font-family:monospace;">' + safeReason + '</div>' +
+                '<button id="ot-recover-btn" type="button" style="width:100%;padding:11px 16px;border:0;border-radius:12px;background:#b31b27;color:#ffffff;font-size:14px;font-weight:700;cursor:pointer;">ล้างแคชและเปิดโปรแกรมใหม่</button>' +
+              '</div>' +
+            '</div>';
+          var btn = document.getElementById('ot-recover-btn');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              btn.disabled = true;
+              btn.textContent = 'กำลังล้างแคชและโหลดใหม่...';
+              try { sessionStorage.removeItem(recoveryKey); } catch (e) {}
+              reloadFresh();
+            });
+          }
+        }
+
+        function triggerRecovery(reason) {
+          if (window.__OT_APP_MOUNTED__) return;
+          var alreadyTried = false;
+          try { alreadyTried = sessionStorage.getItem(recoveryKey) === '1'; } catch (e) {}
+          if (!alreadyTried) {
+            try { sessionStorage.setItem(recoveryKey, '1'); } catch (e) {}
+            reloadFresh();
+          } else {
+            showBootRecovery(reason);
+          }
+        }
+
+        window.addEventListener('error', function (ev) {
+          if (window.__OT_APP_MOUNTED__) return;
+          var target = ev && ev.target;
+          if (target && target.tagName === 'SCRIPT' && target.src && target.src.indexOf('accounts.google.com') === -1) {
+            bootErrors.push('โหลดไฟล์สคริปต์ไม่สำเร็จ: ' + target.src);
+            triggerRecovery(bootErrors[0]);
+            return;
+          }
+          if (ev && ev.message) {
+            bootErrors.push(ev.message);
+          }
+        }, true);
+
+        window.addEventListener('unhandledrejection', function (ev) {
+          if (window.__OT_APP_MOUNTED__) return;
+          var msg = (ev && ev.reason && (ev.reason.message || String(ev.reason))) || 'Unhandled startup error';
+          bootErrors.push(msg);
+        });
+
+        window.addEventListener('vite:preloadError', function (ev) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          triggerRecovery('พบไฟล์เวอร์ชันไม่ตรงกัน (Vite preload error)');
+        });
+
+        setTimeout(function () {
+          if (!window.__OT_APP_MOUNTED__) {
+            var reason = bootErrors.length ? bootErrors.join(' | ') : 'ระบบใช้เวลาโหลดนานผิดปกติ (อาจมีแคชเดิมค้าง)';
+            triggerRecovery(reason);
+          } else {
+            try { sessionStorage.removeItem(recoveryKey); } catch (e) {}
+          }
+        }, 6500);
+      })();
+    </script>
     <script type="module" src="/src/main.js"></script>
     <script>
-      if ('serviceWorker' in navigator && window.location.protocol.startsWith('http') && !window.location.hostname.includes('tauri.localhost')) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js').catch(() => {});
-        });
-      }
+      (function () {
+        if (!('serviceWorker' in navigator)) return;
+        var host = (window.location.hostname || '').toLowerCase();
+        var isLocalDesktop = host === '127.0.0.1' || host === 'localhost' || host.indexOf('tauri.localhost') !== -1;
+
+        if (isLocalDesktop) {
+          // Local Windows/Tauri desktop serves directly from disk — unregister any legacy SW & clear caches so OTA updates never get poisoned
+          var hadController = Boolean(navigator.serviceWorker.controller);
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            return Promise.all(regs.map(function (r) { return r.unregister().catch(function () {}); }));
+          }).catch(function () {});
+          if ('caches' in window) {
+            caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+            }).catch(function () {});
+          }
+          if (hadController) {
+            try {
+              if (sessionStorage.getItem('ot_local_sw_cleaned') !== '1') {
+                sessionStorage.setItem('ot_local_sw_cleaned', '1');
+                window.location.reload();
+              }
+            } catch (e) {}
+          }
+          return;
+        }
+
+        if (window.location.protocol.indexOf('http') === 0) {
+          window.addEventListener('load', function () {
+            navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(function () {});
+          });
+        }
+      })();
     </script>
   </body>
 </html>

@@ -1136,3 +1136,20 @@
 ### 2026-12-09 (v2.0.2) — ปรับข้อความตัวเลือกเบิกจ่าย OT ใน DailyLogModal และปล่อย OTA
 - เปลี่ยนข้อความใน `src/components/DailyLogModal.vue` จาก `"นำรายการนี้ไปรวมในหลักฐานเบิกจ่ายเงิน OT ประจำเดือน"` เป็น `"รวมรายการนี้ในการเบิกจ่ายค่าล่วงเวลา (OT) ประจำเดือน"`
 - อัปเดต `package.json` และ `release-notes.json` เป็น `v2.0.2` พร้อมปล่อยผ่าน GitHub Pages OTA (`https://deemadison.github.io/OT-Tracker/ota/manifest.json`)
+
+### 2026-12-14 (v2.0.3) — แก้ไขปัญหาหน้าจอขาว (Blank White Screen) บน Windows ครบทุกช่องทาง
+- **สาเหตุที่ตรวจพบ:**
+  1. `index.html` ลงทะเบียน Service Worker (`./sw.js`) บน `http://127.0.0.1:53123` (Windows Local Server) และ `public/sw.js` ไม่ข้าม `/__ota__/` รวมถึงไม่ได้ตรวจ `Content-Type` ก่อนแคชไฟล์ `.js/.css`
+  2. `windows-app/server.ps1` คืนไฟล์ `index.html` (`200 OK`, `text/html`) แทน `404` เมื่อหาไฟล์ `.js/.css` ชื่อ hash เก่าไม่เจอหลังอัปเดต OTA หรือ Rollback ทำให้ Edge ปฏิเสธการรัน ES Module (`MIME type "text/html"`) และ Service Worker แคช `text/html` ทับ URL ของไฟล์ `.js` ค้างถาวรจนเกิดหน้าจอขาว
+  3. `windows-app/OT-Tracker.bat` ใช้ `start "" /wait msedge.exe` แล้วสั่งปิด `server.ps1` (`/__exit__`) ทันที — หาก Edge มีโปรเซสพื้นหลังค้างอยู่ใน `UserData` (Startup Boost / Background Mode) คำสั่ง `start /wait` จะจบลงทันทีภายในเสี้ยววินาที ทำให้เซิร์ฟเวอร์ถูกปิดทิ้งก่อนหน้าต่างแอปโหลดสคริปต์เสร็จ
+  4. `src/services/db.js` เรียก `JSON.parse(localStorage.getItem(...))` โดยไม่มี `try/catch` และ `index.html` ยังไม่มี Polyfill (`Promise.withResolvers`) สำหรับ Edge/WebView2 รุ่นเก่า (<119) รวมถึงไม่มี Boot Watchdog / หน้าจอกู้คืน
+- **การแก้ไข:**
+  - `windows-app/server.ps1`: คืน `404 Not Found` สำหรับ static assets (`.js`, `.mjs`, `.css`, `assets\*`, `ota\*`, `templates\*`) ที่ไม่พบแทน `index.html`, ตั้งค่า `Cache-Control: no-store, no-cache, must-revalidate` สำหรับ `index.html`/`sw.js`/`manifest.json`, เพิ่ม `Move-DirWithRetry` กัน Windows Defender ล็อกไฟล์ตอนสลับ OTA, ปรับ `ota_pending.txt` เป็น `"1"` เพื่อ Rollback ทันทีเมื่อรีโหลดพัง, เพิ่ม `/__ping__` และคง UTF-8 BOM สำหรับ PowerShell 5.1
+  - `windows-app/OT-Tracker.bat`: เพิ่ม `--no-first-run --no-default-browser-check --disable-background-mode`, เปลี่ยนลูปรอพอร์ตจาก `powershell.exe Start-Sleep` เป็น `ping -n 2 127.0.0.1` (สูงสุด ~12 วินาที), และตรวจระยะเวลาเปิดหน้าต่าง (`T_ELAPSED >= 4s`) ก่อนส่ง `/__exit__` เพื่อไม่ฆ่า `server.ps1` เมื่อ Edge ส่งต่อหน้าต่างให้โปรเซสเดิม
+  - `public/sw.js`: อัปเกรดเป็น `ot-tracker-v3` ล้างแคช v1/v2 เก่าอัตโนมัติ, ข้าม `127.0.0.1`/`localhost`/`tauri.localhost`/`/__ota__/`, เพิ่ม `isValidResponseForPath()` ตรวจ MIME Type ทั้งตอนเขียนและอ่านแคชเพื่อป้องกัน HTML ปนเปื้อนไฟล์ JS/CSS
+  - `index.html`: ยกเลิกการลงทะเบียน Service Worker และล้าง Cache Storage อัตโนมัติเมื่อรันบน `127.0.0.1`/`localhost`, แก้ favicon จาก `/vite.svg` เป็น `./icon-192.png`, เพิ่ม Polyfill `Promise.withResolvers` & `Object.hasOwn`, เพิ่มหน้าโหลดเริ่มต้น + Self-Healing Boot Watchdog (ล้างแคชและรีโหลดอัตโนมัติ 1 ครั้ง และแสดงการ์ดปุ่มกู้คืนภาษาไทยหากบูตไม่ขึ้น)
+  - `src/services/otaUpdater.js`: ล้าง Cache Storage และ Unregister Service Worker ก่อนรีโหลดพร้อม cache-buster `?_ota=` หลังอัปเดต OTA บน Windows และ Web/PWA
+  - `src/services/db.js`, `src/stores/otStore.js`, `src/main.js`, `macos-app/main.m`: เพิ่ม `safeReadJson()` ทุกจุดที่อ่าน `localStorage`, ตรวจช่วง `ot_last_year`/`ot_last_month`, เพิ่ม `app.config.errorHandler` + `window.__OT_APP_MOUNTED__ = true`, และคืน 404 สำหรับ static assets ที่ไม่พบใน `AssetSchemeHandler` ของ macOS ด้วย
+- **ผลการทดสอบและบิลด์ `v2.0.3`:**
+  - ชุดทดสอบอัตโนมัติ `verify_ot_tracker.mjs` ผ่านครบ **15/15 ชุด**
+  - บิลด์ใหม่ครบทุกแพ็กเกจ: Windows (`OT_Tracker.exe`, `OT_Tracker_Setup.exe`, `OT_Tracker_Windows.zip`), macOS (`OT Tracker.app`, `OT_Tracker_Setup.pkg`, `OT_Tracker_macOS.zip`), และ OTA `dist/ota/web-bundle.zip` (`v2.0.3`, `unzip -t` ผ่าน 11/11)

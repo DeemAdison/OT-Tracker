@@ -40,7 +40,18 @@ static const NSInteger kOTShellVersion = 2;
     NSString *filePath = candidate;
     BOOL isDir = NO;
     if (![[NSFileManager defaultManager] fileExistsAtPath:filePath isDirectory:&isDir] || isDir) {
-        // Fallback for SPA routing
+        NSString *reqExt = [path pathExtension].lowercaseString;
+        BOOL isStaticAsset = (reqExt.length > 0 && ![reqExt isEqualToString:@"html"])
+            || [path hasPrefix:@"/assets/"]
+            || [path hasPrefix:@"/ota/"]
+            || [path hasPrefix:@"/templates/"];
+        if (isStaticAsset) {
+            NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:404 HTTPVersion:@"HTTP/1.1" headerFields:@{@"Cache-Control": @"no-store"}];
+            [urlSchemeTask didReceiveResponse:response];
+            [urlSchemeTask didFinish];
+            return;
+        }
+        // Fallback for SPA routing only
         filePath = [activeRoot stringByAppendingPathComponent:@"index.html"];
         if (![[NSFileManager defaultManager] fileExistsAtPath:filePath] && self.bundledDistPath) {
             filePath = [self.bundledDistPath stringByAppendingPathComponent:@"index.html"];

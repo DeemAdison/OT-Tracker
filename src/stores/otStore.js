@@ -86,10 +86,10 @@ export const useOtStore = defineStore('ot', {
     let initialYear = systemYear;
     let initialMonth = systemMonth;
     try {
-      const y = localStorage.getItem('ot_last_year');
-      const m = localStorage.getItem('ot_last_month');
-      if (y) initialYear = parseInt(y, 10);
-      if (m) initialMonth = parseInt(m, 10);
+      const parsedY = parseInt(localStorage.getItem('ot_last_year') || '', 10);
+      const parsedM = parseInt(localStorage.getItem('ot_last_month') || '', 10);
+      if (Number.isFinite(parsedY) && parsedY >= 2400 && parsedY <= 2700) initialYear = parsedY;
+      if (Number.isFinite(parsedM) && parsedM >= 1 && parsedM <= 12) initialMonth = parsedM;
     } catch (e) {}
 
     return {

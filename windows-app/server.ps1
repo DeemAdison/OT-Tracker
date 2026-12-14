@@ -86,9 +86,24 @@ if (Test-Path $otaPendingMarker -PathType Leaf) {
 
 $fullDist = $bundledDist
 $activeSource = "bundled"
-if (Test-Path (Join-Path $otaDir "index.html") -PathType Leaf) {
+if ((Test-Path (Join-Path $otaDir "index.html") -PathType Leaf) -and (Test-Path (Join-Path $otaDir "assets") -PathType Container)) {
     $fullDist = [System.IO.Path]::GetFullPath($otaDir)
     $activeSource = "ota"
+}
+
+function Move-DirWithRetry([string]$src, [string]$dst) {
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            if (Test-Path $dst) {
+                Remove-Item -Path $dst -Recurse -Force -ErrorAction Stop
+            }
+            Move-Item -Path $src -Destination $dst -Force -ErrorAction Stop
+            return
+        } catch {
+            if ($attempt -eq 5) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
 }
 
 function Write-JsonResponse($resp, [int]$statusCode, [string]$jsonText) {
@@ -96,7 +111,17 @@ function Write-JsonResponse($resp, [int]$statusCode, [string]$jsonText) {
     $resp.StatusCode = $statusCode
     $resp.ContentType = "application/json; charset=utf-8"
     $resp.ContentLength64 = $bytes.Length
-    $resp.Headers.Add("Cache-Control", "no-store")
+    $resp.Headers.Add("Cache-Control", "no-store, no-cache, must-revalidate")
+    $resp.OutputStream.Write($bytes, 0, $bytes.Length)
+    $resp.Close()
+}
+
+function Write-NotFoundResponse($resp, [string]$msg = "Not Found") {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($msg)
+    $resp.StatusCode = 404
+    $resp.ContentType = "text/plain; charset=utf-8"
+    $resp.ContentLength64 = $bytes.Length
+    $resp.Headers.Add("Cache-Control", "no-store, no-cache, must-revalidate")
     $resp.OutputStream.Write($bytes, 0, $bytes.Length)
     $resp.Close()
 }
@@ -112,6 +137,11 @@ while ($listener.IsListening) {
             $response.StatusCode = 200
             $response.Close()
             break
+        }
+
+        if ($urlPath -eq "/__ping__") {
+            Write-JsonResponse $response 200 '{"ok":true}'
+            continue
         }
 
         # OTA Endpoints: /__ota__/info, /__ota__/healthy, /__ota__/apply
@@ -170,7 +200,9 @@ while ($listener.IsListening) {
                 try {
                     foreach ($entry in $zip.Entries) {
                         if ([string]::IsNullOrEmpty($entry.Name)) { continue }
-                        $destPath = [System.IO.Path]::GetFullPath((Join-Path $stageDir $entry.FullName))
+                        $entryRel = ($entry.FullName -replace '/', '\').TrimStart('\')
+                        if ([string]::IsNullOrEmpty($entryRel)) { continue }
+                        $destPath = [System.IO.Path]::GetFullPath((Join-Path $stageDir $entryRel))
                         if (-not $destPath.StartsWith($stageFull, [System.StringComparison]::OrdinalIgnoreCase)) {
                             throw "Zip Slip entry detected"
                         }
@@ -183,16 +215,18 @@ while ($listener.IsListening) {
                 }
                 Remove-Item -Path $zipPath -Force -ErrorAction SilentlyContinue
 
-                if (-not (Test-Path (Join-Path $stageDir "index.html") -PathType Leaf)) {
+                $stageAssetsDir = Join-Path $stageDir "assets"
+                $hasJsAsset = (Test-Path $stageAssetsDir -PathType Container) -and (@(Get-ChildItem -Path $stageAssetsDir -Filter "*.js" -File -ErrorAction SilentlyContinue).Count -gt 0)
+                if ((-not (Test-Path (Join-Path $stageDir "index.html") -PathType Leaf)) -or (-not $hasJsAsset)) {
                     Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue
-                    Write-JsonResponse $response 400 '{"ok":false,"error":"แพ็กเกจอัปเดตไม่สมบูรณ์ (ไม่พบ index.html)"}'
+                    Write-JsonResponse $response 400 '{"ok":false,"error":"แพ็กเกจอัปเดตไม่สมบูรณ์ (ไม่พบ index.html หรือไฟล์ระบบ)"}'
                     continue
                 }
 
-                if (Test-Path $otaPrevDir) { Remove-Item -Path $otaPrevDir -Recurse -Force -ErrorAction SilentlyContinue }
-                if (Test-Path $otaDir) { Move-Item -Path $otaDir -Destination $otaPrevDir -Force }
-                Move-Item -Path $stageDir -Destination $otaDir -Force
-                [System.IO.File]::WriteAllText($otaPendingMarker, "0", [System.Text.Encoding]::ASCII)
+                if (Test-Path $otaDir) { Move-DirWithRetry $otaDir $otaPrevDir }
+                Move-DirWithRetry $stageDir $otaDir
+                # Mark as "1" so if the immediate in-process reload fails to report healthy, the next launch rolls back immediately
+                [System.IO.File]::WriteAllText($otaPendingMarker, "1", [System.Text.Encoding]::ASCII)
 
                 $fullDist = [System.IO.Path]::GetFullPath($otaDir)
                 $activeSource = "ota"
@@ -239,32 +273,67 @@ while ($listener.IsListening) {
             }
         }
 
-        $relPath = $urlPath.TrimStart('/')
-        if ([string]::IsNullOrEmpty($relPath) -or $relPath -eq "/") {
+        $relPath = ($urlPath.TrimStart('/') -replace '/', '\')
+        if ([string]::IsNullOrEmpty($relPath) -or $relPath -eq "\") {
             $relPath = "index.html"
         }
 
+        $fullDistWithSep = $fullDist
+        if (-not $fullDistWithSep.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
+            $fullDistWithSep += [System.IO.Path]::DirectorySeparatorChar
+        }
+
+        $reqExt = [System.IO.Path]::GetExtension($relPath).ToLower()
+        $isStaticAssetRequest = (
+            (-not [string]::IsNullOrEmpty($reqExt) -and $reqExt -ne ".html") -or
+            $relPath.StartsWith("assets\", [System.StringComparison]::OrdinalIgnoreCase) -or
+            $relPath.StartsWith("ota\", [System.StringComparison]::OrdinalIgnoreCase) -or
+            $relPath.StartsWith("templates\", [System.StringComparison]::OrdinalIgnoreCase)
+        )
+
         $candidate = [System.IO.Path]::GetFullPath((Join-Path $fullDist $relPath))
-        if (-not $candidate.StartsWith($fullDist, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $filePath = Join-Path $fullDist "index.html"
-        } elseif (Test-Path $candidate -PathType Leaf) {
+        $insideRoot = $candidate.StartsWith($fullDistWithSep, [System.StringComparison]::OrdinalIgnoreCase)
+
+        if ($insideRoot -and (Test-Path $candidate -PathType Leaf)) {
             $filePath = $candidate
+        } elseif ($isStaticAssetRequest) {
+            # NEVER return index.html (text/html 200) for missing .js/.css/static assets — prevents MIME error & SW white-screen poisoning
+            Write-NotFoundResponse $response "Asset not found: $urlPath"
+            continue
         } else {
             $filePath = Join-Path $fullDist "index.html"
+            if (-not (Test-Path $filePath -PathType Leaf)) {
+                $filePath = Join-Path $bundledDist "index.html"
+            }
+            if (-not (Test-Path $filePath -PathType Leaf)) {
+                Write-NotFoundResponse $response "index.html not found"
+                continue
+            }
         }
 
         $ext = [System.IO.Path]::GetExtension($filePath).ToLower()
         $mime = if ($mimeTypes.ContainsKey($ext)) { $mimeTypes[$ext] } else { "application/octet-stream" }
+        $leafName = [System.IO.Path]::GetFileName($filePath).ToLower()
 
         $bytes = [System.IO.File]::ReadAllBytes($filePath)
+        $response.StatusCode = 200
         $response.ContentType = $mime
         $response.ContentLength64 = $bytes.Length
         $response.Headers.Add("Access-Control-Allow-Origin", "*")
-        $response.Headers.Add("Cache-Control", "no-cache")
-        $response.OutputStream.Write($bytes, 0, $bytes.Length)
-        $response.OutputStream.Close()
+        if ($ext -eq ".html" -or $leafName -eq "sw.js" -or $leafName -eq "manifest.json") {
+            $response.Headers.Add("Cache-Control", "no-store, no-cache, must-revalidate")
+            $response.Headers.Add("Pragma", "no-cache")
+        } else {
+            $response.Headers.Add("Cache-Control", "no-cache")
+        }
+        try {
+            $response.OutputStream.Write($bytes, 0, $bytes.Length)
+        } finally {
+            try { $response.OutputStream.Close() } catch {}
+            try { $response.Close() } catch {}
+        }
     } catch {
-        # continue loop
+        try { if ($response) { $response.Abort() } } catch {}
     }
 }
 $listener.Stop()
