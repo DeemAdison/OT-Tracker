@@ -1169,3 +1169,15 @@
   - `public/sw.js`: อัปเกรดเป็น `ot-tracker-v4`, ข้าม URL ที่มี `_ota`/`_ot_recover`, และเปลี่ยนการดึง HTML เป็น `fetch(req, { cache: 'no-store' })`
   - `windows-app/server.ps1`: เพิ่ม `?t=<unix>` cache-buster ตอนดาวน์โหลด `web-bundle.zip` ป้องกัน Proxy แคชไฟล์เดิม
   - เพิ่มชุดทดสอบอัตโนมัติชุดที่ 16 ครอบคลุมการตรวจจับแพลตฟอร์ม Tauri, Windows v1, Windows v2 และ Web/PWA ผ่านครบ 16/16 ชุด และบิลด์ปล่อย `v2.0.5`
+
+### 2026-12-14 (v2.0.6) — เพิ่มระบบ Native Pure-Rust OTA Auto-Update ใน Windows App (Tauri)
+- **`src-tauri/src/lib.rs` & `src-tauri/Cargo.toml`:**
+  - เพิ่ม **Pure-Rust Local HTTP/OTA Server** (พอร์ต `127.0.0.1:53123` พร้อม fallback พอร์ตว่าง) ภายในไบนารี Rust โดยตรง (ไม่มี PowerShell / VBS / cmd จึงไม่ติด XDR 100%)
+  - รองรับ `/__ota__/info`, `/__ota__/healthy`, `/__ota__/apply` (Origin Pinning, ดาวน์โหลดผ่าน `reqwest` + Windows native TLS Schannel, ตรวจ `SHA-256` ด้วย `sha2`, แตกไฟล์ ZIP ป้องกัน Zip-Slip ด้วย `zip::enclosed_name()`, ตรวจความครบของ `index.html` + `assets/*.js`, Atomic Swap + Retry 5 รอบ, และ Auto-Rollback ผ่าน `ota_pending.txt`)
+  - รองรับ `/__db__` (`GET`/`POST`) บันทึกฐานข้อมูลลง `%LOCALAPPDATA%\OT_Tracker\ot_database.json` อัตโนมัติ, เสิร์ฟไฟล์จาก `web-dist/` (OTA) หรือ `app.asset_resolver()` (bundled), คืน `404` สำหรับ static asset ที่ไม่พบ และล้าง `web-dist*` เก่าอัตโนมัติเมื่อติดตั้ง `.exe/.msi` เวอร์ชันใหม่ทับ (`tauri_bundled_version.txt`)
+  - เพิ่ม Command `complete_tauri_bootstrap` สำหรับย้ายข้อมูล `localStorage` เดิม (OT logs, settings, Google Drive session, theme) จาก `http://tauri.localhost` ไปยัง `http://127.0.0.1:53123` ครั้งแรกโดยไม่สูญหายแม้แต่รายการเดียว
+- **`src-tauri/capabilities/default.json` & `src-tauri/tauri.conf.json`:**
+  - เปิด `withGlobalTauri: true` และเพิ่ม `remote.urls` (`http://127.0.0.1:53123`, `http://127.0.0.1:*`, `http://localhost:*`) เพื่อให้ `start_google_auth` (Google Drive Login) ทำงานผ่าน Rust Loopback 42815 ได้สมบูรณ์ 100%
+- **`src/services/otaUpdater.js` & `src/main.js`:**
+  - รองรับ `platform: 'tauri'` `supportsOta: true` (`shellVersion: 2`) ทั้ง `detectShellInfo`, `markOtaHealthy` และ `applyOtaUpdate`, พร้อม `bootstrapTauriOtaRuntime()` ย้ายข้อมูลเดิมจาก `tauri.localhost` ในครั้งแรกรอบเดียว
+- ทดสอบอัตโนมัติผ่านครบ 16/16 ชุด, บิลด์ `v2.0.6` และตรวจสอบผลคอมไพล์ Windows Tauri Installer บน GitHub Actions (`windows-latest`)

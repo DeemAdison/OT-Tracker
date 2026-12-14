@@ -1,14 +1,23 @@
 {
-  "version": "2.0.5",
+  "version": "2.0.6",
   "minShellVersion": 2,
   "forceUpdate": false,
-  "notes": "แก้ปัญหาบน Windows ที่กดอัปเดตแล้วเด้งกลับหน้าใส่รหัสแต่เวอร์ชันไม่เปลี่ยน (ล้าง SW + ทะลุ HTTP cache 10 นาที และแยกตรวจจับ Tauri / Windows รุ่นเก่า)",
+  "notes": "เพิ่มระบบอัปเดตอัตโนมัติในตัว (Native Pure-Rust OTA) และบันทึกฐานข้อมูลลงดิสก์ให้ Windows App (Tauri) โดยไม่ต้องโหลด .exe/.msi ใหม่ทุกครั้ง",
   "changes": [
-    "แก้ปัญหาเว็บ/Edge PWA กดอัปเดตแล้วเด้งกลับหน้า PIN แต่เวอร์ชันเดิมค้าง: ถอน Service Worker เดิม, อัปเกรดแคชเป็น v4 (cache: no-store) และทะลุ HTTP cache 10 นาทีของ GitHub Pages ก่อนรีโหลด",
-    "แยกตรวจจับ Windows App (Tauri) และ Windows App รุ่นเก่า (v1) อย่างถูกต้อง ไม่ให้หลุดไปทำรีโหลดหลอกแบบ Web/PWA",
-    "เพิ่ม cache-buster (?t=...) ตอนดาวน์โหลดแพ็กเกจ OTA ใน Windows server.ps1 ป้องกัน Proxy แคชไฟล์เดิม"
+    "เพิ่ม Pure-Rust Local OTA Server ในตัว Windows App (Tauri) รองรับกดอัปเดตในแอปพร้อมตรวจ SHA-256 และ Auto-Rollback (ไม่มี PowerShell/VBS ปลอดภัยจาก XDR 100%)",
+    "เพิ่มระบบย้ายข้อมูลอัตโนมัติ (Zero-Data-Loss Migration) จาก Tauri รุ่นเดิมลง ot_database.json พร้อมพกพาบัญชี Google Drive และธีมเดิมมาครบ",
+    "บันทึกฐานข้อมูลลง %LOCALAPPDATA%\\OT_Tracker\\ot_database.json อัตโนมัติ และล้างแคช OTA เก่าเมื่อติดตั้ง .exe/.msi เวอร์ชันใหม่ทับ"
   ],
   "history": [
+    {
+      "version": "2.0.6",
+      "date": "2026-12-14",
+      "changes": [
+        "เพิ่ม Pure-Rust Local OTA Server ในตัว Windows App (Tauri) รองรับกดอัปเดตในแอปพร้อมตรวจ SHA-256 และ Auto-Rollback (ไม่มี PowerShell/VBS ปลอดภัยจาก XDR 100%)",
+        "เพิ่มระบบย้ายข้อมูลอัตโนมัติ (Zero-Data-Loss Migration) จาก Tauri รุ่นเดิมลง ot_database.json พร้อมพกพาบัญชี Google Drive และธีมเดิมมาครบ",
+        "บันทึกฐานข้อมูลลง %LOCALAPPDATA%\\OT_Tracker\\ot_database.json อัตโนมัติ และล้างแคช OTA เก่าเมื่อติดตั้ง .exe/.msi เวอร์ชันใหม่ทับ"
+      ]
+    },
     {
       "version": "2.0.5",
       "date": "2026-12-14",

@@ -85,12 +85,31 @@ export async function detectShellInfo() {
     return cachedShellInfo;
   }
 
-  // 3. Tauri Native Desktop App (Windows/macOS .exe/.msi via tauri.localhost)
+  // 3. Tauri Native Desktop App (Windows/macOS .exe/.msi)
   const host = (window.location.hostname || '').toLowerCase();
-  if (window.__TAURI_INTERNALS__ || window.__TAURI__ || host.includes('tauri.localhost')) {
+  const isTauri = Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__ || host.includes('tauri.localhost'));
+  if (isTauri) {
+    // Tauri v2.0.6+ runs a Pure-Rust local OTA server on 127.0.0.1:<port> exposing /__ota__/info
+    if (host === '127.0.0.1' || host === 'localhost') {
+      try {
+        const res = await fetch('/__ota__/info', { cache: 'no-store' });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          const info = await res.json();
+          cachedShellInfo = {
+            platform: 'tauri',
+            label: info.label || 'Windows App (Tauri)',
+            shellVersion: Number(info.shellVersion || 2),
+            activeSource: info.activeSource || 'bundled',
+            supportsOta: true,
+          };
+          return cachedShellInfo;
+        }
+      } catch {}
+    }
     cachedShellInfo = {
       platform: 'tauri',
-      label: 'Windows App (Tauri)',
+      label: 'Windows App (Tauri รุ่นเก่า)',
       shellVersion: 1,
       activeSource: 'bundled',
       supportsOta: false,
@@ -150,7 +169,7 @@ export async function markOtaHealthy() {
       window.webkit.messageHandlers.nativeOtaHealthy.postMessage({ version: APP_VERSION });
     } else if (shell.platform === 'android' && typeof window.Android?.markOtaHealthy === 'function') {
       window.Android.markOtaHealthy(APP_VERSION);
-    } else if (shell.platform === 'windows' && shell.supportsOta) {
+    } else if ((shell.platform === 'windows' || shell.platform === 'tauri') && shell.supportsOta) {
       fetch('/__ota__/healthy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -235,8 +254,8 @@ export async function applyOtaUpdate(manifest, onProgress = () => {}) {
     return { ok: true };
   }
 
-  // Case B: Windows PowerShell Local Server (/__ota__/apply)
-  if (shell.platform === 'windows' && shell.supportsOta) {
+  // Case B: Windows Local Server (PowerShell or Pure-Rust Tauri /__ota__/apply)
+  if ((shell.platform === 'windows' || shell.platform === 'tauri') && shell.supportsOta) {
     onProgress({ status: 'downloading', message: 'กำลังดาวน์โหลดและตรวจ SHA-256...' });
     const res = await fetch('/__ota__/apply', {
       method: 'POST',

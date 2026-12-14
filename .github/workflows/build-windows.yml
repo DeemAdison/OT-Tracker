@@ -44,7 +44,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "OT Tracker v__VERSION__"
-          releaseBody: "Native Windows Installer (.msi / .exe) — Rust + WebView2 with System Browser Google Drive Login (no PowerShell/VBS scripts)"
+          releaseBody: "Native Windows Installer (.msi / .exe) — Pure Rust + WebView2 with Built-in OTA Auto-Update, Disk DB Sync & System Browser Google Drive Login (no PowerShell/VBS scripts)"
           releaseDraft: true
           prerelease: false
           args: --ignore-version-mismatches
