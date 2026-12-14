@@ -488,6 +488,32 @@ fn handle_local_http_client(
         return;
     }
 
+    if url_path == "/__google_auth__/start" && req.method == "POST" {
+        let client_id = serde_json::from_slice::<serde_json::Value>(&req.body)
+            .ok()
+            .and_then(|v| v.get("clientId").and_then(|s| s.as_str()).map(|s| s.to_string()))
+            .unwrap_or_default();
+        if client_id.trim().is_empty() {
+            send_http_response(
+                &mut stream,
+                "400 Bad Request",
+                "application/json",
+                r#"{"ok":false,"error":"ไม่พบ Google Client ID"}"#,
+            );
+            return;
+        }
+        match launch_google_auth_loopback(app.clone(), client_id) {
+            Ok(()) => {
+                send_http_response(&mut stream, "200 OK", "application/json", r#"{"ok":true}"#);
+            }
+            Err(msg) => {
+                let err = serde_json::json!({ "ok": false, "error": msg });
+                send_http_response(&mut stream, "500 Internal Server Error", "application/json", &err.to_string());
+            }
+        }
+        return;
+    }
+
     if url_path == "/__tauri_migrate__" {
         let payload = runtime
             .migrate_kv_once
@@ -511,7 +537,8 @@ fn handle_local_http_client(
             "label": "Windows App (Tauri)",
             "shellVersion": OTA_SHELL_VERSION,
             "activeSource": active_source,
-            "bundledVersion": env!("CARGO_PKG_VERSION")
+            "bundledVersion": env!("CARGO_PKG_VERSION"),
+            "hasLocalGoogleAuth": true
         });
         send_http_response(&mut stream, "200 OK", "application/json", &info.to_string());
         return;
@@ -707,8 +734,7 @@ fn complete_tauri_bootstrap(
     Ok(state.server_url.clone())
 }
 
-#[tauri::command]
-fn start_google_auth(app: tauri::AppHandle, client_id: String) -> Result<(), String> {
+fn launch_google_auth_loopback(app: tauri::AppHandle, client_id: String) -> Result<(), String> {
     let addr = "127.0.0.1:42815";
 
     // Wake up and close any stale loopback listener from a previous interrupted login attempt
@@ -843,6 +869,11 @@ fn start_google_auth(app: tauri::AppHandle, client_id: String) -> Result<(), Str
         .map_err(|e| format!("ไม่สามารถเปิดเบราว์เซอร์ได้: {}", e))?;
 
     Ok(())
+}
+
+#[tauri::command]
+fn start_google_auth(app: tauri::AppHandle, client_id: String) -> Result<(), String> {
+    launch_google_auth_loopback(app, client_id)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

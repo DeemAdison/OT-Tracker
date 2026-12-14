@@ -1194,3 +1194,10 @@
 
 ### 2026-12-14 (v2.0.9) — ปล่อยแพ็กเกจ OTA ทดสอบเพิ่มเติม (v2.0.8 → v2.0.9)
 - บั๊มเวอร์ชันใน `package.json` และ `release-notes.json` เป็น `v2.0.9` พร้อมบิลด์และ push ขึ้น GitHub Pages OTA สำหรับทดสอบ Real-Time Auto-Popup และ OTA Update ต่อเนื่อง
+
+### 2026-12-14 (v2.0.10) — แก้ปัญหา Google Drive Login `Command start_google_auth not allowed by ACL` บน Tauri
+- **สาเหตุ:** เมื่อ Tauri v2 รันหน้าเว็บจาก `http://127.0.0.1:53123` (remote origin) สิทธิ์ ACL ของ Tauri v2 จะบล็อกการเรียก Custom Rust Command `start_google_auth` ผ่าน `invoke()`
+- **การแก้ไข 2 ชั้น:**
+  1. **ฝั่งหน้าเว็บ (`src/services/googleDriveSync.js`, `src/services/otaUpdater.js`) — ใช้งานได้ทันทีผ่าน OTA โดยไม่ต้องลง `.exe` ใหม่:** ตรวจ `hasLocalGoogleAuth` จาก `/__ota__/info` — หากยังเป็นตัว Tauri `v2.0.6` จะข้าม `invoke('start_google_auth')` แบบ synchronous แล้วใช้ GIS Popup + Full-Page Redirect (`http://127.0.0.1:53123`) อัตโนมัติทันที
+  2. **ฝั่ง Rust (`src-tauri/src/lib.rs`, `Cargo.toml`, `tauri.conf.json`):** แยก `launch_google_auth_loopback()` และเปิด endpoint `POST /__google_auth__/start` + `"hasLocalGoogleAuth": true` บน Pure-Rust Local Server เพื่อเปิดเบราว์เซอร์หลักของ Windows (Chrome/Edge) ล็อกอินผ่านพอร์ต `42815` โดยไม่ติด Tauri ACL ตลอดไป
+- ทดสอบอัตโนมัติผ่านครบ **16/16 ชุด** และปล่อย `v2.0.10` ขึ้น GitHub Pages OTA + GitHub Actions Windows Tauri Build

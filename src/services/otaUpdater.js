@@ -96,12 +96,15 @@ export async function detectShellInfo() {
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (res.ok && ct.includes('application/json')) {
           const info = await res.json();
+          const hasLocalGoogleAuth = Boolean(info.hasLocalGoogleAuth);
+          window.__OT_TAURI_LOCAL_AUTH__ = hasLocalGoogleAuth;
           cachedShellInfo = {
             platform: 'tauri',
             label: info.label || 'Windows App (Tauri)',
             shellVersion: Number(info.shellVersion || 2),
             activeSource: info.activeSource || 'bundled',
             supportsOta: true,
+            hasLocalGoogleAuth,
           };
           return cachedShellInfo;
         }

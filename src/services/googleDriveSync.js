@@ -236,8 +236,24 @@ export function requestGoogleAccessToken({ prompt = '' } = {}) {
     });
   }
 
-  // 2. Tauri Native Desktop App (Windows / macOS built via GitHub Actions): System Browser + Rust Loopback Server (port 42815)
-  if (typeof window !== 'undefined' && typeof window.__TAURI_INTERNALS__?.invoke === 'function') {
+  // 2. Tauri Native Desktop App (Windows / macOS built via GitHub Actions):
+  //    (a) Tauri v2.0.10+ on 127.0.0.1 with Pure-Rust /__google_auth__/start -> opens System Browser + loopback 42815 (zero ACL issue)
+  //    (b) Legacy Tauri on tauri.localhost -> uses Tauri invoke('start_google_auth')
+  //    (c) Tauri v2.0.6 on 127.0.0.1 (without /__google_auth__/start, where remote ACL blocks invoke) ->
+  //        falls straight through synchronously to Branch 4 (GIS Popup + Full-Page Redirect on http://127.0.0.1:53123) preserving user gesture!
+  const tauriInvoke =
+    typeof window !== 'undefined'
+      ? (window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke)
+      : null;
+  const currentHost = typeof window !== 'undefined' ? (window.location?.hostname || '').toLowerCase() : '';
+  const isTauriLocalHttp =
+    typeof window !== 'undefined' &&
+    (window.location?.protocol === 'http:' || window.location?.protocol === 'https:') &&
+    (currentHost === '127.0.0.1' || currentHost === 'localhost');
+  const useTauriRustLocalAuth = Boolean(isTauriLocalHttp && window.__OT_TAURI_LOCAL_AUTH__ === true);
+  const useLegacyTauriInvoke = Boolean(typeof tauriInvoke === 'function' && !isTauriLocalHttp);
+
+  if (typeof window !== 'undefined' && (useTauriRustLocalAuth || useLegacyTauriInvoke)) {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         window.__onGoogleDriveAuthSuccess = null;
@@ -255,13 +271,32 @@ export function requestGoogleAccessToken({ prompt = '' } = {}) {
         resolve(token);
       };
 
-      window.__TAURI_INTERNALS__
-        .invoke('start_google_auth', { clientId: getClientId() })
-        .catch((err) => {
+      const clientId = getClientId();
+      if (useTauriRustLocalAuth) {
+        fetch('/__google_auth__/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clientId }),
+        })
+          .then(async (resp) => {
+            if (resp.ok) return;
+            const data = await resp.json().catch(() => ({}));
+            clearTimeout(timeout);
+            window.__onGoogleDriveAuthSuccess = null;
+            reject(new Error(data.error || `ไม่สามารถเปิดเบราว์เซอร์สำหรับเข้าสู่ระบบ Google ได้ (HTTP ${resp.status})`));
+          })
+          .catch((err) => {
+            clearTimeout(timeout);
+            window.__onGoogleDriveAuthSuccess = null;
+            reject(new Error(err?.message || 'ไม่สามารถเชื่อมต่อระบบยืนยันตัวตนภายในเครื่องได้'));
+          });
+      } else {
+        tauriInvoke('start_google_auth', { clientId }).catch((err) => {
           clearTimeout(timeout);
           window.__onGoogleDriveAuthSuccess = null;
           reject(new Error(typeof err === 'string' ? err : (err?.message || 'ไม่สามารถเปิดเบราว์เซอร์สำหรับเข้าสู่ระบบ Google ได้')));
         });
+      }
     });
   }
 

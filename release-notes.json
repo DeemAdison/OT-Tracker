@@ -1,13 +1,21 @@
 {
-  "version": "2.0.9",
+  "version": "2.0.10",
   "minShellVersion": 2,
   "forceUpdate": false,
-  "notes": "ทดสอบการอัปเดต OTA อัตโนมัติ (v2.0.8 → v2.0.9) แบบเรียลไทม์พร้อม Popup โฉมใหม่",
+  "notes": "แก้ปัญหาเชื่อมต่อ Google Drive บน Windows App (Tauri) ที่ขึ้น Command start_google_auth not allowed by ACL",
   "changes": [
-    "ทดสอบการเด้ง Popup แจ้งอัปเดตโฉมใหม่แบบเรียลไทม์ (v2.0.8 → v2.0.9) บน Windows Tauri, macOS, Android และ Web/PWA",
-    "ยืนยันการสลับเวอร์ชันอัตโนมัติโดยไม่ต้องติดตั้งโปรแกรมใหม่และข้อมูล OT เดิมอยู่ครบ 100%"
+    "แก้ปัญหาเชื่อมต่อ Google Drive บน Tauri ที่ขึ้น 'Command start_google_auth not allowed by ACL' ให้สลับไปล็อกอินผ่าน http://127.0.0.1:53123 อัตโนมัติได้ทันทีผ่าน OTA โดยไม่ต้องลงโปรแกรมใหม่",
+    "เพิ่ม endpoint POST /__google_auth__/start ใน Pure-Rust Server ของ Tauri สำหรับเปิดเบราว์เซอร์หลัก (Chrome/Edge) ล็อกอินผ่านพอร์ต 42815 โดยไม่ติด Tauri ACL"
   ],
   "history": [
+    {
+      "version": "2.0.10",
+      "date": "2026-12-14",
+      "changes": [
+        "แก้ปัญหาเชื่อมต่อ Google Drive บน Tauri ที่ขึ้น 'Command start_google_auth not allowed by ACL' ให้สลับไปล็อกอินผ่าน http://127.0.0.1:53123 อัตโนมัติได้ทันทีผ่าน OTA โดยไม่ต้องลงโปรแกรมใหม่",
+        "เพิ่ม endpoint POST /__google_auth__/start ใน Pure-Rust Server ของ Tauri สำหรับเปิดเบราว์เซอร์หลัก (Chrome/Edge) ล็อกอินผ่านพอร์ต 42815 โดยไม่ติด Tauri ACL"
+      ]
+    },
     {
       "version": "2.0.9",
       "date": "2026-12-14",
